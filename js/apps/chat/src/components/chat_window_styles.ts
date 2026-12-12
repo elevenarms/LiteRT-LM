@@ -1302,4 +1302,319 @@ export const chatWindowStyles = css`
       font-size: 0.88rem;
     }
   }
+
+  /* Biosafety Docs Demo (CDC/NIH BMBL 6th Ed. RAG) */
+  .biosafety-top-bar {
+    padding: 8px 20px;
+    background-color: var(--bg-sidebar, #131720);
+    border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+    z-index: 5;
+  }
+
+  .biosafety-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    max-width: 880px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .biosafety-top-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .biosafety-mode-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--teal, #14d4aa);
+    background-color: var(--teal-subtle, rgba(20, 212, 170, 0.12));
+    color: var(--text, #f1f5f9);
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .biosafety-mode-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--teal, #14d4aa);
+    flex-shrink: 0;
+  }
+
+  .biosafety-engine-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.73rem;
+    color: var(--text-secondary, #cbd5e1);
+    font-weight: 500;
+  }
+
+  .biosafety-top-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .biosafety-ctrl-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border, #262f40);
+    background-color: var(--bg-card, #171c26);
+    color: var(--text, #f1f5f9);
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+  }
+
+  .biosafety-ctrl-btn:hover:not(:disabled) {
+    background-color: var(--bg-elevated, #1e2432);
+    border-color: var(--border-strong, #364156);
+  }
+
+  .biosafety-ctrl-btn.accent {
+    border-color: var(--teal, #14d4aa);
+    background-color: var(--teal-subtle, rgba(20, 212, 170, 0.12));
+  }
+
+  .biosafety-ctrl-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .biosafety-topk-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.71rem;
+    font-weight: 600;
+    color: var(--text-secondary, #cbd5e1);
+  }
+
+  .biosafety-topk-select {
+    height: 28px;
+    padding: 0 24px 0 8px;
+    border-radius: 8px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background-color: var(--bg-card, #171c26);
+  }
+
+  .biosafety-disclosure-panel {
+    max-width: 880px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background-color: var(--bg-card, #171c26);
+    border: 1px solid var(--border, #262f40);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 0.76rem;
+    line-height: 1.5;
+    color: var(--text-secondary, #cbd5e1);
+  }
+
+  .biosafety-disclosure-panel p {
+    margin: 0;
+  }
+
+  .biosafety-preset-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  }
+
+  .biosafety-preset-note {
+    font-size: 0.72rem;
+    color: var(--text-muted, #94a3b8);
+    flex: 1;
+    min-width: 220px;
+  }
+
+  .biosafety-preset-btns {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .biosafety-starters-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+    max-width: 780px;
+    margin-top: 8px;
+  }
+
+  .btn-biosafety-starter {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border, #262f40);
+    background-color: var(--bg-card, #171c26);
+    color: var(--text, #f1f5f9);
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  }
+
+  .btn-biosafety-starter:hover:not(:disabled) {
+    background-color: var(--bg-elevated, #1e2432);
+    border-color: var(--teal, #14d4aa);
+    transform: translateY(-1px);
+  }
+
+  .btn-biosafety-starter:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .btn-biosafety-starter.wide-span {
+    grid-column: 1 / -1;
+  }
+
+  .biosafety-starter-meta {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--teal, #14d4aa);
+    text-transform: uppercase;
+  }
+
+  .biosafety-starter-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text, #f1f5f9);
+  }
+
+  .biosafety-starter-prompt {
+    font-size: 0.77rem;
+    line-height: 1.42;
+    color: var(--text-secondary, #cbd5e1);
+  }
+
+  .biosafety-inchat-strip {
+    max-width: 820px;
+    width: 100%;
+    margin: 0 auto 8px auto;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background-color: var(--bg-card, #171c26);
+    border: 1px solid var(--border, #262f40);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .biosafety-inchat-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--text, #f1f5f9);
+  }
+
+  .biosafety-inchat-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .btn-biosafety-inchat-prompt {
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border, #262f40);
+    background-color: var(--bg-input, #10141c);
+    color: var(--text, #f1f5f9);
+    font-family: inherit;
+    font-size: 0.73rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+  }
+
+  .btn-biosafety-inchat-prompt:hover:not(:disabled) {
+    background-color: var(--bg-elevated, #1e2432);
+    border-color: var(--teal, #14d4aa);
+  }
+
+  .btn-biosafety-inchat-prompt:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .biosafety-locked-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 8px 6px 6px 6px;
+    color: var(--text-secondary, #cbd5e1);
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+
+  .biosafety-locked-copy {
+    flex: 1;
+    min-width: 220px;
+  }
+
+  .biosafety-locked-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  @media (max-width: 768px) {
+    .biosafety-top-bar {
+      padding: 8px 12px;
+    }
+
+    .biosafety-starters-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .btn-biosafety-starter.wide-span {
+      grid-column: auto;
+    }
+  }
 `;

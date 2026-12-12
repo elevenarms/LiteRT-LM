@@ -24,7 +24,7 @@ import {MODELS, type ModelSettings} from '../stores/settings_store.js';
 import {MemoryStorage} from './memory_storage.js';
 
 /** Supported modes for `?demo=<mode>`. */
-type DemoMode = 'ready'|'empty'|'loading'|'error';
+type DemoMode = 'ready'|'empty'|'loading'|'error'|'biosafety';
 
 /** Size shown for the simulated model's cached weights. */
 const DEMO_MODEL_BYTES = 2_300_000_000;
@@ -59,9 +59,76 @@ function stripEndOfTurnFields(message: Message): Message {
   return result;
 }
 
+function pickVerbatimQuote(content: string, maxChars = 240): string {
+  const normalized = content.replace(/\s+/g, ' ').trim();
+  const sentences =
+      normalized.match(/[^.!?]+[.!?]+/g)?.map(s => s.trim()).filter(Boolean) ??
+      [normalized];
+  let quote = '';
+  for (const sentence of sentences) {
+    if (!quote) {
+      quote = sentence;
+      if (quote.length >= 110) break;
+    } else if (quote.length + 1 + sentence.length <= maxChars) {
+      quote += ` ${sentence}`;
+    } else {
+      break;
+    }
+  }
+  if (quote.length > maxChars) {
+    quote = `${quote.slice(0, maxChars - 1).trimEnd()}…`;
+  }
+  return quote;
+}
+
+function buildBiosafetyDemoTurnPlan(
+    promptText: string, enableThinking: boolean): DemoTurnPlan|null {
+  if (!promptText.includes('Evidence Sources:') ||
+      !promptText.includes('Grounded Evidence Response:')) {
+    return null;
+  }
+  const sourcesBlock =
+      promptText.split('Evidence Sources:')[1]?.split('\n\nQuestion:')[0] ?? '';
+  const sourceRegex =
+      /\[(\d+)\]\s+Source\s+\d+:\s+([^\n]+?),\s+Page\s+(\d+)\n([\s\S]*?)(?=\n\n\[\d+\]\s+Source\s+|\s*$)/g;
+  const parsed: Array<{
+    num: number;
+    section: string;
+    page: string;
+    content: string;
+  }> = [];
+  let m: RegExpExecArray|null;
+  while ((m = sourceRegex.exec(sourcesBlock)) !== null) {
+    parsed.push({
+      num: Number(m[1]),
+      section: (m[2] ?? '').trim(),
+      page: (m[3] ?? '').trim(),
+      content: (m[4] ?? '').trim(),
+    });
+  }
+  if (parsed.length === 0) return null;
+
+  const selected = parsed.slice(0, Math.min(4, parsed.length));
+  const bullets = selected.map(s => {
+    const quote = pickVerbatimQuote(s.content);
+    return `- **${s.section}** (Page ${s.page}): "${quote}" [${s.num}]`;
+  });
+
+  return {
+    thought: enableThinking ?
+        `Reviewing ${parsed.length} retrieved CDC/NIH BMBL (6th Edition) passages and selecting direct verbatim excerpts with inline bracketed citations and printed page numbers.` :
+        undefined,
+    reply: `### Grounded CDC/NIH BMBL (6th Ed.) Excerpts\n\n${bullets.join('\n\n')}`,
+  };
+}
+
 function buildDemoTurnPlan(
     promptText: string, enableThinking: boolean,
     canRunJsTool = true): DemoTurnPlan {
+  const biosafetyPlan = buildBiosafetyDemoTurnPlan(promptText, enableThinking);
+  if (biosafetyPlan) {
+    return biosafetyPlan;
+  }
   const lower = promptText.toLowerCase();
 
   if (lower.includes('particle')) {
@@ -720,6 +787,10 @@ function startDemo(mode: DemoMode, controller: LlmChatStateController) {
       ]));
       chatSession.loadSavedConversationsIndex();
       await chatSession.selectConversation(id);
+    } else if (mode === 'biosafety') {
+      controller.biosafety.acceptTerms();
+      controller.biosafety.setEnabled(true);
+      await controller.biosafety.ensureCorpusLoaded();
     }
     await chatSession.createConversationSession();
     controller.statusText = 'Model loaded and ready.';
@@ -729,14 +800,17 @@ function startDemo(mode: DemoMode, controller: LlmChatStateController) {
 
 /**
  * Installs the dev hooks for `?demo=<mode>` (`1`/`ready`, `empty`, `loading`,
- * or `error`): deterministic states with a simulated engine, whose
+ * `error`, or `biosafety`): deterministic states with a simulated engine, whose
  * conversations and settings stay in memory. Returns whether demo mode is on.
  */
 export function installDemoMode(search: string): boolean {
   const raw = new URLSearchParams(search).get('demo')?.trim();
   if (!raw) return false;
   const mode: DemoMode =
-      raw === 'loading' || raw === 'error' || raw === 'empty' ? raw : 'ready';
+      raw === 'loading' || raw === 'error' || raw === 'empty' ||
+          raw === 'biosafety' ?
+      raw :
+      'ready';
   devHooks.storage ??= new MemoryStorage();
   devHooks.createModelLoader = (...args) => new DemoModelLoader(...args);
   devHooks.onConnected = controller => {

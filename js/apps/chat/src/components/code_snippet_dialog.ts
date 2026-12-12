@@ -497,8 +497,9 @@ export class LitertCodeDialog extends LitElement {
   override render() {
     if (!this.open || !this.state) return nothing;
     const cleanModelName = getActiveModelSummary(this.state).name;
-    const codeSnippet =
-        buildModelCodeSnippet(this.state.settings, this.codeVariant);
+    const codeSnippet = buildModelCodeSnippet(
+        this.state.settings, this.codeVariant, undefined,
+        {biosafetyRag: Boolean(this.state.biosafety?.isEnabled)});
     const codeHighlightLang = this.codeVariant === 'html' ?
         (getLanguage('html') ? 'html' : 'xml') :
         'typescript';

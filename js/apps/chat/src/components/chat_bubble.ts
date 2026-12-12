@@ -21,6 +21,7 @@ import {customElement, property, state} from 'lit/decorators.js';
 import {repeat} from 'lit/directives/repeat.js';
 import {marked, type Tokens} from 'marked';
 
+import {extractCitedSourceNumbers, type RetrievedGuidelinePassage} from '../biosafety/biosafety_constants.js';
 import {LlmChatStateController, type StoredMessage} from '../state_controller.js';
 import {sharedStyles} from '../styles/shared_styles.js';
 import {copyToClipboard} from '../utils/clipboard.js';
@@ -843,6 +844,98 @@ export class LitertChatBubble extends LitElement {
           height: 12px;
         }
       }
+
+      /* Interactive Biosafety BMBL inline citations & Evidence Sources bar */
+      .citation-inline-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 5px;
+        margin: 0 1px;
+        min-height: 19px;
+        border-radius: 5px;
+        border: 1px solid var(--teal, #14d4aa);
+        background-color: var(--teal-subtle, rgba(20, 212, 170, 0.14));
+        color: var(--text, #f1f5f9);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.73rem;
+        font-weight: 700;
+        line-height: 1.2;
+        vertical-align: baseline;
+        cursor: pointer;
+        transition: background-color 0.14s ease, transform 0.1s ease;
+      }
+
+      .citation-inline-badge:hover {
+        background-color: var(--bg-elevated, #1e2432);
+        transform: translateY(-0.5px);
+      }
+
+      .biosafety-sources-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+      }
+
+      .btn-biosafety-sources {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--teal, #14d4aa);
+        background-color: var(--teal-subtle, rgba(20, 212, 170, 0.13));
+        color: var(--text, #f1f5f9);
+        font-family: inherit;
+        font-size: 0.73rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+
+      .btn-biosafety-sources:hover {
+        background-color: var(--bg-elevated, #1e2432);
+      }
+
+      .biosafety-source-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        max-width: 260px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border, #262f40);
+        background-color: var(--bg-card, #171c26);
+        color: var(--text-secondary, #cbd5e1);
+        font-family: inherit;
+        font-size: 0.71rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      }
+
+      .biosafety-source-chip:hover {
+        background-color: var(--bg-elevated, #1e2432);
+        border-color: var(--border-strong, #364156);
+        color: var(--text, #f1f5f9);
+      }
+
+      .biosafety-source-chip-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .biosafety-source-chip-meta {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.68rem;
+        color: var(--text-muted, #94a3b8);
+        flex-shrink: 0;
+      }
     `
   ];
 
@@ -859,7 +952,52 @@ export class LitertChatBubble extends LitElement {
     }
   }
 
-  private renderMarkdown(text: string): string {
+  private linkifyBiosafetyCitations(
+      htmlText: string,
+      sources: readonly RetrievedGuidelinePassage[]): string {
+    if (!htmlText || sources.length === 0) return htmlText;
+    const byNum = new Map<number, RetrievedGuidelinePassage>();
+    for (const s of sources) {
+      byNum.set(s.sourceNumber, s);
+    }
+
+    const tokenSplitter =
+        /(<litert-code-block[\s\S]*?<\/litert-code-block>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<[^>]+>)/gi;
+    return htmlText
+        .split(tokenSplitter)
+        .map((chunk, idx) => {
+          if (idx % 2 === 1) return chunk;
+          return chunk.replace(
+              /\[(?:Source\s+)?(\d+(?:\s*[,;]\s*(?:Source\s+)?\d+)*)\]/gi,
+              (full, inner: string) => {
+                const nums = inner.match(/\d+/g);
+                if (!nums) return full;
+                const parsed = nums.map(Number);
+                if (!parsed.every(n => byNum.has(n))) {
+                  return full;
+                }
+                return parsed
+                    .map((n) => {
+                      const src = byNum.get(n)!;
+                      const safeTitle =
+                          `${src.sectionTitle} — Page ${src.pageNumber} (${src.matchScore}% match)`
+                              .replace(/&/g, '&amp;')
+                              .replace(/"/g, '&quot;')
+                              .replace(/</g, '&lt;')
+                              .replace(/>/g, '&gt;');
+                      return `<button type="button" class="citation-inline-badge" data-source-num="${
+                          n}" title="${safeTitle}" aria-label="View BMBL citation ${
+                          n}, Page ${src.pageNumber}">[${n}]</button>`;
+                    })
+                    .join(' ');
+              });
+        })
+        .join('');
+  }
+
+  private renderMarkdown(
+      text: string,
+      biosafetySources?: readonly RetrievedGuidelinePassage[]): string {
     // Note: This is called in the render function for each token we receive
     // from the model.
     // It's not efficient to re-render the entire markdown from scratch for
@@ -905,6 +1043,11 @@ export class LitertChatBubble extends LitElement {
         return mathStore[Number(idx)] || '';
       });
 
+      if (biosafetySources && biosafetySources.length > 0) {
+        htmlResult =
+            this.linkifyBiosafetyCitations(htmlResult, biosafetySources);
+      }
+
       return htmlResult;
     } catch (e) {
       console.error('[LiteRT-LM] Failed to parse markdown:', e);
@@ -917,8 +1060,9 @@ export class LitertChatBubble extends LitElement {
   }
 
   private renderMarkdownSegments(
-      text: string, scopeKey: string, isStreamingBlock: boolean) {
-    const htmlResult = this.renderMarkdown(text);
+      text: string, scopeKey: string, isStreamingBlock: boolean,
+      biosafetySources?: readonly RetrievedGuidelinePassage[]) {
+    const htmlResult = this.renderMarkdown(text, biosafetySources);
     if (!htmlResult) return '';
     if (!htmlResult.includes('<litert-code-block ')) {
       return renderHtml(htmlResult);
@@ -1105,6 +1249,31 @@ export class LitertChatBubble extends LitElement {
     this.requestUpdate();
   }
 
+  private openBiosafetyDrawer(sourceNum?: number) {
+    this.state?.biosafety?.openSourcesForMessage(this.index, sourceNum);
+    this.dispatchEvent(new CustomEvent('open-biosafety-drawer', {
+      detail: {messageIndex: this.index, sourceNumber: sourceNum ?? null},
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  private handleMessageContentClick(e: MouseEvent) {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    for (const node of path) {
+      if (node instanceof HTMLElement &&
+          node.classList.contains('citation-inline-badge')) {
+        const raw = node.dataset['sourceNum'];
+        const sourceNum = raw ? Number(raw) : NaN;
+        if (Number.isInteger(sourceNum) && sourceNum > 0) {
+          e.preventDefault();
+          this.openBiosafetyDrawer(sourceNum);
+        }
+        return;
+      }
+    }
+  }
+
   /** Renders a user message's text with its images and audio inline. */
   private renderUserContent(msg: StoredMessage) {
     if (!msg.parts) {
@@ -1180,6 +1349,16 @@ export class LitertChatBubble extends LitElement {
         hasSpeedStats || hasPartialTokensOnly || Boolean(msg.stopped);
     const isStreamingBody =
         !isUser && this.streaming && Boolean(visibleText);
+    const biosafetySources = !isUser ? msg.biosafetySources : undefined;
+    const citedSourceNumbers = biosafetySources && biosafetySources.length > 0 ?
+        extractCitedSourceNumbers(msg.text || '', biosafetySources.length) :
+        new Set<number>();
+    const chipSources = biosafetySources && biosafetySources.length > 0 ?
+        (citedSourceNumbers.size > 0 ?
+             biosafetySources.filter(
+                 s => citedSourceNumbers.has(s.sourceNumber)) :
+             biosafetySources.slice(0, 3)) :
+        [];
 
     return html`
       <div class="message-bubble ${msg.role}" data-raw-text="${msg.text}">
@@ -1191,7 +1370,7 @@ export class LitertChatBubble extends LitElement {
           </div>
         `}
 
-        <div class="message-content">
+        <div class="message-content" @click=${this.handleMessageContentClick}>
           <!-- Thought block rendering (open while actively thinking, collapsed once answer arrives) -->
           ${msg.thoughtText ? html`
             <details class="thought-details" ?open=${isThoughtOpen}>
@@ -1237,14 +1416,48 @@ export class LitertChatBubble extends LitElement {
           ${isUser ?
               this.renderUserContent(msg) :
               showPreTokenPulse ?
-              html`<div class="streaming-placeholder" aria-live="polite"><span class="pulse-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>Thinking...</span></div>` :
+              html`<div class="streaming-placeholder" aria-live="polite"><span class="pulse-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>${
+                  this.state?.biosafety?.isRetrieving ?
+                      'Retrieving CDC/NIH BMBL passages...' :
+                      'Thinking...'}</span></div>` :
               (!msg.text && msg.stopped && !msg.thoughtText && completedToolCalls.length === 0) ?
               html`<p class="stopped-empty-note">Response stopped before any tokens were generated.</p>` :
               html`<div class=${isStreamingBody ? 'streaming-markdown' : ''}>${
                   this.renderMarkdownSegments(
                       visibleText, `${messageKey}:body`,
-                      isStreamingBody)}</div>`}
+                      isStreamingBody, biosafetySources)}</div>`}
         </div>
+
+        ${biosafetySources && biosafetySources.length > 0 ? html`
+          <div class="biosafety-sources-bar" aria-label="Retrieved BMBL evidence sources">
+            <button
+              type="button"
+              class="btn-biosafety-sources"
+              @click=${() => this.openBiosafetyDrawer()}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+              <span>Sources (${biosafetySources.length} retrieved${
+                  citedSourceNumbers.size > 0 ?
+                      ` · ${citedSourceNumbers.size} cited` :
+                      ''})</span>
+            </button>
+            ${chipSources.map(src => html`
+              <button
+                type="button"
+                class="biosafety-source-chip"
+                title="${src.sectionTitle} — Page ${src.pageNumber} (${src.matchScore}% match)"
+                @click=${() => this.openBiosafetyDrawer(src.sourceNumber)}
+              >
+                <span class="biosafety-source-chip-meta">[${src.sourceNumber}]</span>
+                <span class="biosafety-source-chip-title">${src.sectionTitle}</span>
+                <span class="biosafety-source-chip-meta">p.${src.pageNumber}</span>
+              </button>
+            `)}
+          </div>
+        ` : ''}
 
         <!-- Assistant message actions bar (hidden while streaming) -->
         ${!isUser && !this.streaming ? html`

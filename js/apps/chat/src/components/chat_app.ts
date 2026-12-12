@@ -18,12 +18,14 @@ import './sidebar_drawer';
 import './chat_window';
 import './code_snippet_dialog';
 import './learn_more_drawer';
+import './biosafety_drawer';
 
 import {css, html, LitElement, nothing} from 'lit';
 import {customElement, property, state} from 'lit/decorators.js';
 import {FOCUSABLE_SELECTOR, focusNowAndNextFrame, getDeepActiveElement, getFocusableElementsDeep, trapTabKey} from './focus_util.js';
 import {registerAppServiceWorker, setSandboxIframeHtml} from './util.js';
 
+import {BIOSAFETY_FULL_DISCLAIMER, BIOSAFETY_SHORT_DISCLAIMER, BMBL_PUBLISHER_NOTICE, HAI_DEF_TERMS_URL} from '../biosafety/biosafety_constants.js';
 import {ConfirmDialogOptions, LlmChatStateController} from '../state_controller.js';
 import {sharedStyles} from '../styles/shared_styles.js';
 import type {LitertChatWindow} from './chat_window.js';
@@ -88,6 +90,8 @@ export class LitertLmChatApp extends LitElement {
   private observedWco: WindowControlsOverlayLike|null = null;
   private previewReturnFocusEl: HTMLElement|null = null;
   private learnMoreReturnFocusEl: HTMLElement|null = null;
+  private biosafetyDrawerReturnFocusEl: HTMLElement|null = null;
+  private biosafetyTermsReturnFocusEl: HTMLElement|null = null;
   private codeDialogReturnFocusEl: HTMLElement|null = null;
   private mobileSidebarReturnFocusEl: HTMLElement|null = null;
   private lastClickedFocusable: HTMLElement|null = null;
@@ -1134,6 +1138,223 @@ export class LitertLmChatApp extends LitElement {
           gap: 4px;
         }
       }
+
+      /* Biosafety Docs Demo Toggle, Reference Drawer & Terms Modal */
+      .btn-toggle-biosafety {
+        height: 34px;
+        background-color: var(--bg-card, #171c26);
+        border: 1px solid var(--border, #262f40);
+        color: var(--text, #f1f5f9);
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 0 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+        font-family: inherit;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .btn-toggle-biosafety:hover {
+        border-color: var(--border-strong, #364156);
+        background-color: var(--bg-elevated, #1e2432);
+      }
+
+      .btn-toggle-biosafety.active {
+        border-color: var(--teal, #14d4aa);
+        background-color: var(--teal-subtle, rgba(20, 212, 170, 0.14));
+        color: var(--text, #f1f5f9);
+      }
+
+      .btn-toggle-biosafety svg {
+        flex-shrink: 0;
+      }
+
+      .btn-toggle-biosafety.active svg,
+      .btn-toggle-biosafety:hover svg {
+        color: var(--teal, #14d4aa);
+      }
+
+      :host([data-display-mode="standalone"]) .btn-toggle-biosafety,
+      :host([data-display-mode="window-controls-overlay"]) .btn-toggle-biosafety {
+        height: 30px;
+        padding: 0 10px;
+        font-size: 0.75rem;
+        border-radius: 7px;
+      }
+
+      @media (max-width: 768px) {
+        .biosafety-toggle-label {
+          display: none;
+        }
+
+        .btn-toggle-biosafety {
+          width: 32px;
+          height: 32px;
+          padding: 0;
+        }
+
+        :host([data-display-mode="window-controls-overlay"]) .btn-toggle-biosafety {
+          width: 30px;
+          height: 30px;
+          padding: 0;
+        }
+      }
+
+      litert-biosafety-drawer {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+        overflow: hidden;
+      }
+
+      .biosafety-drawer-panel {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        max-width: 560px;
+        height: 100vh;
+        height: 100dvh;
+        z-index: 10005;
+        background-color: var(--bg-sidebar, #131720);
+        border-left: 1px solid var(--border, #262f40);
+        padding: 20px;
+        box-sizing: border-box;
+        transform: translateX(100%);
+        visibility: hidden;
+        pointer-events: none;
+        transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.26s ease, visibility 0s linear 0.26s;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        box-shadow: none;
+      }
+
+      .biosafety-drawer-panel.open {
+        transform: translateX(0);
+        visibility: visible;
+        pointer-events: auto;
+        transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.26s ease, visibility 0s linear 0s;
+        box-shadow: var(--shadow-md, -8px 0 28px rgba(0, 0, 0, 0.5));
+      }
+
+      .biosafety-drawer-overlay {
+        position: fixed;
+        inset: 0;
+        background-color: var(--overlay-backdrop, rgba(4, 7, 13, 0.68));
+        z-index: 10004;
+        backdrop-filter: blur(3px);
+        overscroll-behavior: none;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.24s ease;
+      }
+
+      .biosafety-drawer-overlay.open {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      :host([data-display-mode="window-controls-overlay"]) .biosafety-drawer-panel,
+      :host([data-display-mode="window-controls-overlay"]) .biosafety-drawer-overlay {
+        top: var(--titlebar-h);
+        height: calc(100dvh - var(--titlebar-h));
+      }
+
+      @media (max-width: 560px) {
+        .biosafety-drawer-panel {
+          max-width: 100% !important;
+          border-left: none !important;
+          padding: 16px;
+        }
+      }
+
+      .biosafety-terms-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 10090;
+        background-color: var(--overlay-backdrop, rgba(4, 7, 13, 0.72));
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+
+      :host([data-display-mode="window-controls-overlay"]) .biosafety-terms-backdrop {
+        top: var(--titlebar-h);
+      }
+
+      .biosafety-terms-dialog {
+        width: 100%;
+        max-width: 540px;
+        max-height: min(86dvh, 640px);
+        background-color: var(--bg-card, #171c26);
+        border: 1px solid var(--border, #262f40);
+        border-radius: 16px;
+        padding: 22px;
+        box-shadow: var(--shadow-md, 0 12px 32px rgba(0, 0, 0, 0.55));
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow: hidden;
+      }
+
+      .biosafety-terms-title {
+        margin: 0;
+        font-size: 1.02rem;
+        font-weight: 700;
+        color: var(--text, #f1f5f9);
+      }
+
+      .biosafety-terms-body {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        overflow-y: auto;
+        font-size: 0.81rem;
+        line-height: 1.55;
+        color: var(--text-secondary, #cbd5e1);
+        padding-right: 4px;
+      }
+
+      .biosafety-terms-body p {
+        margin: 0;
+      }
+
+      .biosafety-terms-body a {
+        color: var(--teal, #14d4aa);
+        font-weight: 600;
+        text-decoration: underline;
+      }
+
+      .biosafety-terms-publisher {
+        padding: 10px 12px;
+        border-radius: 10px;
+        background-color: var(--bg-sidebar, #131720);
+        border: 1px solid var(--border, #262f40);
+        font-size: 0.73rem;
+        line-height: 1.48;
+        color: var(--text-muted, #94a3b8);
+      }
+
+      .biosafety-terms-actions {
+        display: flex;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 4px;
+      }
     `
   ];
 
@@ -1173,12 +1394,21 @@ export class LitertLmChatApp extends LitElement {
 
   private readonly handleWindowKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
+    const isBiosafetyTermsOpen =
+        Boolean(this.state?.biosafety?.isTermsModalOpen);
+    const isBiosafetyDrawerOpen =
+        Boolean(this.state?.biosafety?.isDrawerOpen);
     if (e.key === 'Tab') {
       if (this.activeConfirm) {
         const dialog = this.renderRoot.querySelector('.confirm-backdrop') as
             HTMLElement |
             null;
         if (dialog) trapTabKey(e, dialog);
+      } else if (isBiosafetyTermsOpen) {
+        const termsBackdrop = this.renderRoot.querySelector(
+                                  '#biosafety-terms-backdrop') as HTMLElement |
+            null;
+        if (termsBackdrop) trapTabKey(e, termsBackdrop);
       } else if (this.isPreviewOpen) {
         const preview = this.renderRoot.querySelector('#preview-overlay') as
             HTMLElement |
@@ -1190,6 +1420,11 @@ export class LitertLmChatApp extends LitElement {
                 HTMLElement |
             null;
         if (codeDialog) trapTabKey(e, codeDialog);
+      } else if (isBiosafetyDrawerOpen) {
+        const bioDrawer = this.renderRoot.querySelector(
+                              '#biosafety-drawer-panel') as HTMLElement |
+            null;
+        if (bioDrawer) trapTabKey(e, bioDrawer);
       } else if (this.isLearnMoreOpen) {
         const learnMore = this.renderRoot.querySelector('.sidebar-right') as
             HTMLElement |
@@ -1218,8 +1453,9 @@ export class LitertLmChatApp extends LitElement {
     }
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const isModalOrDrawerTrapped = Boolean(
-          this.activeConfirm || this.isPreviewOpen || this.isCameraOpen ||
-          this.isCodeDialogOpen || this.isLearnMoreOpen ||
+          this.activeConfirm || isBiosafetyTermsOpen || this.isPreviewOpen ||
+          this.isCameraOpen || this.isCodeDialogOpen || isBiosafetyDrawerOpen ||
+          this.isLearnMoreOpen ||
           (this.isSidebarOpen && this.isMobileViewport));
       const isEditable = (node: unknown): boolean => {
         if (!(node instanceof HTMLElement)) return false;
@@ -1240,6 +1476,9 @@ export class LitertLmChatApp extends LitElement {
     if (this.activeConfirm) {
       e.preventDefault();
       this.resolveConfirmDialog(false);
+    } else if (isBiosafetyTermsOpen) {
+      e.preventDefault();
+      this.closeBiosafetyTermsModal(false);
     } else if (this.isPreviewOpen) {
       e.preventDefault();
       this.closePreview();
@@ -1248,6 +1487,9 @@ export class LitertLmChatApp extends LitElement {
     } else if (this.isCodeDialogOpen) {
       e.preventDefault();
       this.closeCodeDialog();
+    } else if (isBiosafetyDrawerOpen) {
+      e.preventDefault();
+      this.closeBiosafetyDrawer();
     } else if (this.isLearnMoreOpen) {
       e.preventDefault();
       this.closeLearnMore();
@@ -1644,9 +1886,17 @@ export class LitertLmChatApp extends LitElement {
   }
 
   override firstUpdated() {
-    // Register PWA Service Worker only on secure origins (HTTPS / localhost).
+    // Register PWA Service Worker only on secure origins in production builds
+    // (during Vite HMR dev mode, unregister stale shell SWs so unbundled module
+    // and static asset fetches are never intercepted by a cached index.html).
     if (window.isSecureContext && 'serviceWorker' in navigator &&
         navigator.serviceWorker) {
+      if (import.meta.env.DEV) {
+        void navigator.serviceWorker.getRegistrations?.()
+            .then(regs => Promise.all(regs.map(r => r.unregister())))
+            .catch(() => {});
+        return;
+      }
       registerAppServiceWorker(navigator.serviceWorker)
           .then(reg => {
             console.log(
@@ -1864,6 +2114,82 @@ export class LitertLmChatApp extends LitElement {
     });
   }
 
+  private toggleBiosafetyMode() {
+    this.getChatWindow()?.closeTransientMenus();
+    if (!this.state.biosafety) return;
+    if (this.isLearnMoreOpen) {
+      this.isLearnMoreOpen = false;
+      this.learnMoreReturnFocusEl = null;
+    }
+    if (this.isCodeDialogOpen) {
+      this.isCodeDialogOpen = false;
+      this.codeDialogReturnFocusEl = null;
+    }
+    const willOpenTerms =
+        !this.state.biosafety.isEnabled && !this.state.biosafety.isTermsAccepted;
+    if (willOpenTerms) {
+      this.biosafetyTermsReturnFocusEl = this.getModalReturnFocusElement() ??
+          this.renderRoot.querySelector<HTMLElement>('#btn-toggle-biosafety');
+    }
+    this.state.biosafety.toggleEnabled();
+    if (this.state.biosafety.isTermsModalOpen) {
+      void this.updateComplete.then(() => {
+        const acceptBtn = this.renderRoot.querySelector<HTMLButtonElement>(
+            '#btn-accept-biosafety-terms');
+        focusNowAndNextFrame(() => {
+          if (this.state.biosafety?.isTermsModalOpen) acceptBtn?.focus();
+        });
+      });
+    }
+  }
+
+  private handleOpenBiosafetyDrawer() {
+    this.getChatWindow()?.closeTransientMenus();
+    if (this.isLearnMoreOpen) {
+      this.isLearnMoreOpen = false;
+      this.learnMoreReturnFocusEl = null;
+    }
+    if (this.isCodeDialogOpen) {
+      this.isCodeDialogOpen = false;
+      this.codeDialogReturnFocusEl = null;
+    }
+    this.biosafetyDrawerReturnFocusEl = this.getModalReturnFocusElement();
+    void this.updateComplete.then(async () => {
+      const drawer = this.renderRoot.querySelector(
+                         'litert-biosafety-drawer') as LitElement |
+          null;
+      await drawer?.updateComplete;
+      const focusCloseBtn = () => {
+        if (!this.state.biosafety?.isDrawerOpen) return;
+        const closeBtn = drawer?.shadowRoot?.querySelector(
+                             '#btn-close-biosafety-drawer') as
+                HTMLButtonElement |
+            null;
+        closeBtn?.focus();
+      };
+      focusNowAndNextFrame(focusCloseBtn);
+    });
+  }
+
+  private closeBiosafetyDrawer() {
+    const returnEl = this.biosafetyDrawerReturnFocusEl;
+    this.biosafetyDrawerReturnFocusEl = null;
+    this.state.biosafety?.closeDrawer();
+    this.restoreFocusElement(returnEl);
+  }
+
+  private closeBiosafetyTermsModal(accept: boolean) {
+    const returnEl = this.biosafetyTermsReturnFocusEl ??
+        this.renderRoot.querySelector<HTMLElement>('#btn-toggle-biosafety');
+    this.biosafetyTermsReturnFocusEl = null;
+    if (accept) {
+      this.state.biosafety?.acceptTerms();
+    } else {
+      this.state.biosafety?.declineOrCloseTerms();
+    }
+    this.restoreFocusElement(returnEl);
+  }
+
   private closeLearnMore() {
     const returnEl = this.learnMoreReturnFocusEl;
     this.learnMoreReturnFocusEl = null;
@@ -1885,24 +2211,33 @@ export class LitertLmChatApp extends LitElement {
 
   override render() {
     const isWco = this.displayMode === 'window-controls-overlay';
-    const isBlockingDialogOpen = Boolean(this.activeConfirm) || this.isCameraOpen;
-    const isAppModalOpen = Boolean(this.activeConfirm || this.isPreviewOpen);
+    const isBiosafetyEnabled = Boolean(this.state.biosafety?.isEnabled);
+    const isBiosafetyDrawerOpen = Boolean(this.state.biosafety?.isDrawerOpen);
+    const isBiosafetyTermsOpen =
+        Boolean(this.state.biosafety?.isTermsModalOpen);
+    const isBlockingDialogOpen = Boolean(this.activeConfirm) ||
+        isBiosafetyTermsOpen || this.isCameraOpen;
+    const isAppModalOpen = Boolean(
+        this.activeConfirm || isBiosafetyTermsOpen || this.isPreviewOpen);
     const isMobileSidebarModal = this.isMobileViewport && this.isSidebarOpen;
     const isHeaderFullyInert = this.isPreviewOpen ||
         (!isWco &&
          (isBlockingDialogOpen || this.isLearnMoreOpen ||
-          this.isCodeDialogOpen || isMobileSidebarModal));
+          isBiosafetyDrawerOpen || this.isCodeDialogOpen ||
+          isMobileSidebarModal));
     const isWcoSidebarToggleInert = isWco &&
         (isBlockingDialogOpen || this.isLearnMoreOpen ||
-         this.isCodeDialogOpen);
+         isBiosafetyDrawerOpen || this.isCodeDialogOpen);
     const isWcoSecondaryActionsInert = isWco &&
         (isBlockingDialogOpen || this.isLearnMoreOpen ||
-         this.isCodeDialogOpen || isMobileSidebarModal);
+         isBiosafetyDrawerOpen || this.isCodeDialogOpen ||
+         isMobileSidebarModal);
     const isWcoCodeToggleInert = isWco &&
-        (isBlockingDialogOpen || this.isLearnMoreOpen || isMobileSidebarModal);
+        (isBlockingDialogOpen || this.isLearnMoreOpen ||
+         isBiosafetyDrawerOpen || isMobileSidebarModal);
     const isWcoLearnMoreToggleInert = isWco &&
         (isBlockingDialogOpen || this.isCodeDialogOpen ||
-         isMobileSidebarModal);
+         isBiosafetyDrawerOpen || isMobileSidebarModal);
     const deletedConv = this.state.chatSession.deletedConversation;
     const nextThemeMode = this.getNextThemeMode();
     const nextThemeLabel = nextThemeMode === 'system' ?
@@ -1918,7 +2253,7 @@ export class LitertLmChatApp extends LitElement {
       <!-- Mobile sidebar backdrop overlay -->
       <div
         class="sidebar-overlay ${this.isSidebarOpen ? 'open' : ''}"
-        ?inert=${isAppModalOpen || this.isCameraOpen || this.isLearnMoreOpen || this.isCodeDialogOpen}
+        ?inert=${isAppModalOpen || this.isCameraOpen || this.isLearnMoreOpen || isBiosafetyDrawerOpen || this.isCodeDialogOpen}
         @click=${this.closeSidebar}
       ></div>
 
@@ -1927,7 +2262,7 @@ export class LitertLmChatApp extends LitElement {
         id="skip-to-composer"
         type="button"
         class="skip-to-composer"
-        ?inert=${isAppModalOpen || this.isCameraOpen || this.isLearnMoreOpen || this.isCodeDialogOpen || isMobileSidebarModal}
+        ?inert=${isAppModalOpen || this.isCameraOpen || this.isLearnMoreOpen || isBiosafetyDrawerOpen || this.isCodeDialogOpen || isMobileSidebarModal}
         @click=${this.focusComposer}
       >Skip to composer</button>
 
@@ -2023,6 +2358,27 @@ export class LitertLmChatApp extends LitElement {
             `}
           </button>
 
+          ${this.state.biosafety ? html`
+            <button
+              id="btn-toggle-biosafety"
+              type="button"
+              class="btn-toggle-biosafety ${isBiosafetyEnabled ? 'active' : ''}"
+              title=${isBiosafetyEnabled ?
+                  'Exit Biosafety Docs Demo (return to standard chat)' :
+                  'Open Biosafety Docs Demo (CDC/NIH BMBL 6th Ed. RAG)'}
+              aria-label="Biosafety Docs Demo"
+              aria-pressed=${isBiosafetyEnabled ? 'true' : 'false'}
+              ?inert=${isWcoSecondaryActionsInert}
+              @click=${this.toggleBiosafetyMode}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+              <span class="biosafety-toggle-label">Biosafety Docs</span>
+            </button>
+          ` : nothing}
+
           <button
             id="btn-get-code"
             type="button"
@@ -2060,7 +2416,7 @@ export class LitertLmChatApp extends LitElement {
         </div>
       </header>
 
-      <div class="app-container" ?inert=${isAppModalOpen || this.isLearnMoreOpen || this.isCodeDialogOpen}>
+      <div class="app-container" ?inert=${isAppModalOpen || this.isLearnMoreOpen || isBiosafetyDrawerOpen || this.isCodeDialogOpen}>
         <!-- Collapsible left navigation & configuration sidebar -->
         <div
           class="sidebar ${this.isSidebarOpen ? 'open' : ''}"
@@ -2085,6 +2441,7 @@ export class LitertLmChatApp extends LitElement {
             .isOffline=${this.isOffline}
             @preview-html=${this.handlePreviewHtml}
             @choose-model=${this.openComposerModelSelector}
+            @open-biosafety-drawer=${this.handleOpenBiosafetyDrawer}
             @camera-open-change=${(e: CustomEvent<{open: boolean}>) => {
               this.isCameraOpen = e.detail.open;
             }}
@@ -2126,6 +2483,84 @@ export class LitertLmChatApp extends LitElement {
       >
         <litert-learn-more @close=${this.closeLearnMore}></litert-learn-more>
       </div>
+
+      <!-- Right-side Biosafety Evidence Sources & BMBL PDF Viewer Drawer -->
+      ${this.state.biosafety ? html`
+        <div
+          class="biosafety-drawer-overlay ${isBiosafetyDrawerOpen ? 'open' : ''}"
+          @click=${this.closeBiosafetyDrawer}
+        ></div>
+        <div
+          id="biosafety-drawer-panel"
+          class="biosafety-drawer-panel ${isBiosafetyDrawerOpen ? 'open' : ''}"
+          role="dialog"
+          aria-modal="true"
+          ?inert=${!isBiosafetyDrawerOpen || isAppModalOpen || this.isCameraOpen || this.isCodeDialogOpen}
+          aria-hidden=${!isBiosafetyDrawerOpen ? 'true' : 'false'}
+          aria-label="CDC/NIH BMBL Evidence Sources and PDF Viewer"
+        >
+          <litert-biosafety-drawer
+            .state=${this.state}
+            @close=${this.closeBiosafetyDrawer}
+          ></litert-biosafety-drawer>
+        </div>
+      ` : nothing}
+
+      <!-- MedGemma 2 Terms and Disclaimer Modal -->
+      ${isBiosafetyTermsOpen ? html`
+        <div
+          id="biosafety-terms-backdrop"
+          class="biosafety-terms-backdrop"
+          @click=${(e: Event) => {
+            if (e.target === e.currentTarget) {
+              this.closeBiosafetyTermsModal(false);
+            }
+          }}
+        >
+          <div
+            class="biosafety-terms-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="biosafety-terms-title"
+          >
+            <h2 id="biosafety-terms-title" class="biosafety-terms-title">
+              MedGemma 2 Terms and Disclaimer
+            </h2>
+            <div class="biosafety-terms-body">
+              <p>
+                <strong>Illustrative Non-Clinical Demonstration:</strong>
+                ${BIOSAFETY_SHORT_DISCLAIMER}
+              </p>
+              <p>${BIOSAFETY_FULL_DISCLAIMER}</p>
+              <p>
+                Use of MedGemma models is governed by the
+                <a
+                  href=${HAI_DEF_TERMS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >Health AI Developer Foundations (HAI-DEF) Terms of Use</a>.
+              </p>
+              <div class="biosafety-terms-publisher">
+                ${BMBL_PUBLISHER_NOTICE}
+              </div>
+            </div>
+            <div class="biosafety-terms-actions">
+              <button
+                id="btn-decline-biosafety-terms"
+                type="button"
+                class="btn btn-secondary"
+                @click=${() => this.closeBiosafetyTermsModal(false)}
+              >${this.state.biosafety?.isTermsAccepted ? 'Close' : 'Back to Standard Chat'}</button>
+              <button
+                id="btn-accept-biosafety-terms"
+                type="button"
+                class="btn btn-primary"
+                @click=${() => this.closeBiosafetyTermsModal(true)}
+              >I Agree &amp; Continue</button>
+            </div>
+          </div>
+        </div>
+      ` : nothing}
 
       <!-- Runnable Code Snippet Modal Dialog -->
       ${this.isCodeDialogOpen ? html`

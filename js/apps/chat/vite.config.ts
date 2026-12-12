@@ -23,23 +23,38 @@ const __dirname = path.dirname(__filename);
 
 // Vite requires the config to be the default export.
 // tslint:disable-next-line:no-default-export
-export default defineConfig(({mode}) => ({
-  base: './',
+export default defineConfig(({command, mode}) => ({
+  base: command === 'build' ? './' : '/',
   build: {
     emptyOutDir: true,
     sourcemap: false,
   },
   server: {
     port: 5173,
+    allowedHosts: true,
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cross-Origin-Embedder-Policy': 'credentialless',
     },
     fs: {
-      allow: ['.'],
+      allow: [__dirname, path.resolve(__dirname, '../..')],
     }
   },
+  preview: {
+    allowedHosts: true,
+  },
   plugins: [
+    {
+      name: 'dev-hooks-entrypoint',
+      transformIndexHtml: {
+        order: 'pre',
+        handler(html) {
+          if (command !== 'serve') return html;
+          return html.replace(
+              'src="/src/index.ts"', 'src="/src/dev/dev_main.ts"');
+        },
+      },
+    },
     {
       name: 'copy-assets-on-build',
       closeBundle() {
@@ -91,6 +106,23 @@ export default defineConfig(({mode}) => ({
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const url = req.url ? req.url.split('?')[0] : '';
+
+          // Ensure any previously registered ServiceWorker on localhost:5173
+          // unregisters itself cleanly during Vite HMR development.
+          if (url === '/sw.js') {
+            res.writeHead(200, {
+              'Content-Type': 'application/javascript; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(
+                `self.addEventListener('install', () => self.skipWaiting());` +
+                `self.addEventListener('activate', (e) => {` +
+                `  e.waitUntil(caches.keys().then((ks) => Promise.all(` +
+                `    ks.filter((k) => k.startsWith('litertlm-chat-shell-')).map((k) => caches.delete(k))` +
+                `  )).then(() => self.registration.unregister()));` +
+                `});`);
+            return;
+          }
           
           // Serve any .litertlm model file in-place from the workspace (root or subdirs)
           if (url.endsWith('.litertlm')) {

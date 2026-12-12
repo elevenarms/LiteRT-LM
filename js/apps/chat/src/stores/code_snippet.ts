@@ -172,11 +172,23 @@ interface CoreSnippetParts {
  * `engine.createConversation(...)` code blocks used by both the `npm` and
  * `html` sample variants so they cannot drift.
  */
-function buildCoreSnippetParts(settings: CodeSnippetSettings): CoreSnippetParts {
+function buildCoreSnippetParts(
+    settings: CodeSnippetSettings, biosafetyRag = false): CoreSnippetParts {
+  const effectiveSettings = biosafetyRag && !settings.systemPrompt.trim() ?
+      {
+        ...settings,
+        systemPrompt:
+            'You are a technical document retrieval assistant grounded exclusively in CDC/NIH BMBL (6th Ed.). Quote retrieved passages directly with inline [1], [2] citations and page numbers.',
+      } :
+      settings;
   const imports = new Set<string>(['Engine']);
-  const engineOpts = getUserEngineOptions(settings);
-  const convConfig = getUserConversationConfig(settings);
-  const modelSource = resolveModelSourceSnippet(settings);
+  if (biosafetyRag) {
+    imports.add('Backend');
+    imports.add('EmbeddingEngine');
+  }
+  const engineOpts = getUserEngineOptions(effectiveSettings);
+  const convConfig = getUserConversationConfig(effectiveSettings);
+  const modelSource = resolveModelSourceSnippet(effectiveSettings);
 
   const engineLines: string[] = [];
   if (modelSource.comment) {
@@ -324,9 +336,11 @@ function indentLines(lines: readonly string[], prefix: string): string[] {
 export function buildModelCodeSnippet(
     settings: CodeSnippetSettings,
     variant: CodeSnippetVariant = 'npm',
-    cdnUrl: string = LITERT_LM_CORE_CDN_URL): string {
+    cdnUrl: string = LITERT_LM_CORE_CDN_URL,
+    options?: {biosafetyRag?: boolean}): string {
+  const biosafetyRag = Boolean(options?.biosafetyRag);
   const {importLines, createEngineLines, createConversationLines, enableThinking} =
-      buildCoreSnippetParts(settings);
+      buildCoreSnippetParts(settings, biosafetyRag);
 
   if (variant === 'npm') {
     const streamBodyLines: string[] = [];
@@ -340,6 +354,34 @@ export function buildModelCodeSnippet(
         '      console.log(part.text);',
         '    }',
         '  }');
+
+    if (biosafetyRag) {
+      return [
+        ...importLines,
+        '',
+        '// 1. On-device semantic retrieval with EmbeddingGemma-2 on WebGPU',
+        'const embedder = await EmbeddingEngine.create({',
+        '  model: \'https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/main/embeddinggemma-2-740m.litertlm\',',
+        '  backend: Backend.GPU,',
+        '});',
+        'const question = \'What standard microbiological practices and access controls are required for operating a BSL-2 laboratory?\';',
+        'const {embedding: queryVector} = await embedder.computeEmbedding(`task: search result | query: ${question}`, {normalize: true});',
+        '',
+        '// 2. Grounded generation over retrieved CDC/NIH BMBL (6th Ed.) passages',
+        ...createEngineLines,
+        '',
+        ...createConversationLines,
+        '',
+        'const groundedPrompt = `Evidence Sources:\\n[1] Source 1: Section IV — Biosafety Level 2 (BSL-2), Page 37\\nAccess to the laboratory is restricted when work is being conducted...\\n\\nQuestion: ${question}\\n\\nGrounded Evidence Response:`;',
+        'for await (const chunk of conversation.sendMessageStreaming(groundedPrompt)) {',
+        ...streamBodyLines,
+        '}',
+        '',
+        'await conversation.close();',
+        'await engine.close();',
+        'await embedder.close();',
+      ].join('\n');
+    }
 
     return [
       ...importLines,
@@ -387,7 +429,10 @@ export function buildModelCodeSnippet(
     '</head>',
     '<body>',
     '  <form id="prompt-form">',
-    '    <input id="prompt" value="Hello!" placeholder="Ask something..." required />',
+    `    <input id="prompt" value="${
+        biosafetyRag ?
+            'What standard microbiological practices are required for BSL-2?' :
+            'Hello!'}" placeholder="Ask something..." required />`,
     '    <button id="send" type="submit" disabled>Loading model...</button>',
     '  </form>',
     '  <pre id="output"></pre>',

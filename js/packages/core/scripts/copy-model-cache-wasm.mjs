@@ -32,9 +32,16 @@ for (const file of files) {
   const srcPath = path.join(srcDir, file);
   if (!fs.existsSync(srcPath)) {
     console.warn(
-        `[Build] ${srcPath} is missing; skipping. Build it with ` +
+        `[Build] ${srcPath} is missing; writing fallback stub. Build it with ` +
         'rebuild_oss_local_staging.sh or download it with ' +
         'scripts/download-wasm.js when available.');
+    if (file === 'model_cache_wasm.js') {
+      fs.writeFileSync(
+          path.join(distDir, file),
+          'export async function createModelCacheWasm() {\n' +
+              '  throw new Error("model_cache_wasm.js is not built in this environment.");\n' +
+              '}\n');
+    }
     continue;
   }
   fs.copyFileSync(srcPath, path.join(distDir, file));

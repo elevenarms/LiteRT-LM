@@ -16,6 +16,7 @@
 
 import {ReactiveController, ReactiveControllerHost} from 'lit';
 
+import {BiosafetyRagStore} from './stores/biosafety_rag_store.js';
 import {ChatSessionStore, ConversationMeta, getIdleStatus, StoredMessage} from './stores/chat_session_store.js';
 import {LocalDirectoryService} from './stores/local_directory_service.js';
 import {ConfirmDialogOptions, inferCustomModelFromCacheKey, ModelLoaderService} from './stores/model_loader_service.js';
@@ -83,6 +84,7 @@ export class LlmChatStateController implements ReactiveController {
   readonly settings: SettingsStore;
   readonly localDirService: LocalDirectoryService;
   readonly modelLoader: ModelLoaderService;
+  readonly biosafety: BiosafetyRagStore;
   readonly chatSession: ChatSessionStore;
 
   // Global UI status string
@@ -117,12 +119,18 @@ export class LlmChatStateController implements ReactiveController {
     this.modelLoader.onCacheUpdated = () => {
       syncUploadedModelsFromCache(this.settings, this.modelLoader.cachedModels);
     };
+    this.biosafety = new BiosafetyRagStore(
+        () => this.requestUpdate(),
+        this.handleStatus,
+        this.storage,
+    );
     this.chatSession = new ChatSessionStore(
         () => this.requestUpdate(),
         this.settings,
         this.modelLoader,
         this.handleStatus,
         this.storage,
+        this.biosafety,
     );
 
     this.addHost(host, true);
@@ -135,6 +143,7 @@ export class LlmChatStateController implements ReactiveController {
     } else if (
         msg.startsWith('Preparing') || msg.startsWith('Loading') ||
         msg.startsWith('Downloading') || msg.startsWith('Model loaded') ||
+        msg.startsWith('Retrieving') || msg.startsWith('EmbeddingGemma-2') ||
         msg.startsWith('Thinking') || msg.startsWith('Idle') ||
         msg.startsWith('Restored conversation')) {
       this.errorMessage = null;
@@ -183,6 +192,10 @@ export class LlmChatStateController implements ReactiveController {
 
   hostConnected() {
     // Triggered automatically when the Lit Element mounts.
+    this.biosafety.applyUrlParameters(window.location.search);
+    if (this.biosafety.isEnabled) {
+      void this.biosafety.ensureCorpusLoaded();
+    }
     const handledByDevHook = devHooks.onConnected?.(this) ?? false;
     void this.modelLoader.updateCacheSize();
     if (handledByDevHook) return;
@@ -216,6 +229,9 @@ export class LlmChatStateController implements ReactiveController {
         console.error('[LiteRT-LM] Failed to close engine:', e);
       });
       this.modelLoader.engine = null;
+    }
+    if (this.biosafety.embeddingEngine) {
+      void this.biosafety.unloadSearchModel();
     }
   }
 }

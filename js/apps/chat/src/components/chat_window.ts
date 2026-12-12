@@ -22,10 +22,11 @@ import {SUPPORTED_IMAGE_MIME_TYPES} from '@litert-lm/core';
 import {html, LitElement, nothing, render, svg} from 'lit';
 import {customElement, property, query, state} from 'lit/decorators.js';
 
+import {BIOSAFETY_EXAMPLE_PROMPTS, BIOSAFETY_FULL_DISCLAIMER, BIOSAFETY_SHORT_DISCLAIMER, BMBL_SHORT_TITLE, MEDGEMMA_2_MODEL} from '../biosafety/biosafety_constants.js';
 import {LlmChatStateController} from '../state_controller.js';
 import {getDisabledMediaMessage, MediaKind, promptHasContent, PromptMedia, PromptPart, promptPartsToText} from '../stores/chat_session_store.js';
 import {getModelKey} from '../stores/model_loader_service.js';
-import {getMediaUiCopy, getModalityConfigs, type MediaUiCopy} from '../stores/settings_store.js';
+import {getMediaUiCopy, getModalityConfigs, type MediaUiCopy, selectCustomModel} from '../stores/settings_store.js';
 import {sharedStyles} from '../styles/shared_styles.js';
 import {AudioRecorder, toSupportedAudio} from '../utils/audio.js';
 import type {LitertCameraCapture} from './camera_capture.js';
@@ -165,6 +166,8 @@ export class LitertChatWindow extends LitElement {
   @query('#media-input') private mediaInput?: HTMLInputElement;
   @query('#camera-fallback-input')
   private cameraFallbackInput?: HTMLInputElement;
+  @query('#embedding-model-input')
+  private embeddingModelInput?: HTMLInputElement;
   @query('litert-camera-capture') private camera?: LitertCameraCapture;
 
   static override styles =
@@ -954,12 +957,13 @@ export class LitertChatWindow extends LitElement {
   /** Focuses the prompt composer input (or active composer control if loading). */
   focusInput() {
     const editor = this.chatInput;
-    if (editor && editor.getAttribute('contenteditable') !== 'false') {
+    if (editor && editor.getAttribute('contenteditable') !== 'false' &&
+        editor.style.display !== 'none') {
       editor.focus();
       return;
     }
     const fallback = this.renderRoot.querySelector<HTMLElement>(
-        '#btn-composer-cancel-download, #btn-composer-model');
+        '#btn-unlock-custom-questions, #btn-composer-cancel-download, #btn-composer-model');
     fallback?.focus();
   }
 
@@ -1100,6 +1104,47 @@ export class LitertChatWindow extends LitElement {
     }
   }
 
+  private notifyOpenBiosafetyDrawer() {
+    this.dispatchEvent(new CustomEvent('open-biosafety-drawer', {
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  private runBiosafetyExamplePrompt(prompt: string) {
+    if (this.state.modelLoader.isModelLoading ||
+        this.state.chatSession.isGenerating ||
+        this.isSelectedModelOfflineUncached()) {
+      return;
+    }
+    if (this.state.biosafety?.showExamplePromptsInChat) {
+      this.state.biosafety.toggleExamplePromptsInChat();
+    }
+    void this.state.chatSession.sendMessage(prompt);
+  }
+
+  private handleEmbeddingModelFileChange(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !this.state.biosafety) return;
+    void this.state.biosafety.loadSearchModelFromFile(file);
+  }
+
+  private handleSelectMedGemmaPreset() {
+    selectCustomModel(this.state.settings, {...MEDGEMMA_2_MODEL});
+    this.setStatus(
+        'Selected MedGemma 2 E4B (requires HF auth / HAI-DEF terms, or upload a <4 GB web .litertlm bundle).');
+    this.requestUpdate();
+  }
+
+  private handleUnlockCustomQuestions() {
+    this.state.biosafety?.setAllowCustomQuestions(true);
+    void this.updateComplete.then(() => {
+      this.chatInput?.focus();
+    });
+  }
+
   private useStarter(text: string) {
     if (this.state.modelLoader.isModelLoading ||
         this.state.chatSession.isGenerating ||
@@ -1119,6 +1164,9 @@ export class LitertChatWindow extends LitElement {
   }
 
   override render() {
+    const biosafety = this.state.biosafety;
+    const isBiosafety = Boolean(biosafety?.isEnabled);
+    const isBiosafetyLocked = isBiosafety && !biosafety?.allowCustomQuestions;
     const isMessagesEmpty = this.state.chatSession.messages.length === 0;
     const selectedPath = this.state.settings.selectedModelPath || '';
     const activeModelKey = getModelKey(selectedPath);
@@ -1163,6 +1211,8 @@ export class LitertChatWindow extends LitElement {
         recordTitle;
     const editorPlaceholder = isLoading ?
         'Model is preparing, please wait...' :
+        isBiosafety ?
+        `Ask a question grounded in ${BMBL_SHORT_TITLE}…` :
         (this.isCompactViewport ? 'Message LiteRT-LM...' :
                                   mediaUi.editorPlaceholder);
     const capabilityModalityIcon =
@@ -1211,6 +1261,148 @@ export class LitertChatWindow extends LitElement {
         </div>
       ` : ''}
 
+      <!-- Biosafety Docs Demo RAG Control & Illustrative Disclaimer Banner -->
+      ${isBiosafety && biosafety ? html`
+        <div class="biosafety-top-bar" role="region" aria-label="Biosafety Docs Demo controls" ?inert=${this.isCameraModalOpen}>
+          <input
+            type="file"
+            id="embedding-model-input"
+            accept=".litertlm"
+            hidden
+            @change=${this.handleEmbeddingModelFileChange}
+          />
+          <div class="biosafety-top-row">
+            <div class="biosafety-top-left">
+              <span class="biosafety-mode-pill">
+                <span class="biosafety-mode-dot" aria-hidden="true"></span>
+                Biosafety Docs · ${BMBL_SHORT_TITLE}
+              </span>
+              <span class="biosafety-engine-status" id="biosafety-retrieval-status">
+                ${biosafety.retrievalModeLabel}${
+                    biosafety.lastRetrievalLatencyMs !== null ?
+                        ` · ${biosafety.lastRetrievalLatencyMs}ms` :
+                        ''}
+              </span>
+            </div>
+
+            <div class="biosafety-top-actions">
+              ${biosafety.isSearchModelLoading || biosafety.isIndexingEmbeddings ? html`
+                <button
+                  id="btn-cancel-embeddinggemma"
+                  type="button"
+                  class="biosafety-ctrl-btn"
+                  @click=${() => biosafety.cancelSearchModelLoad()}
+                >Cancel Search Load</button>
+              ` : biosafety.isDenseSemanticReady ? html`
+                <button
+                  id="btn-unload-embeddinggemma"
+                  type="button"
+                  class="biosafety-ctrl-btn"
+                  @click=${() => void biosafety.unloadSearchModel()}
+                >Unload EmbeddingGemma-2</button>
+              ` : html`
+                <button
+                  id="btn-load-embeddinggemma"
+                  type="button"
+                  class="biosafety-ctrl-btn accent"
+                  title="Download and run EmbeddingGemma-2 (740M) on WebGPU via LiteRT-LM EmbeddingEngine"
+                  ?disabled=${this.isOffline}
+                  @click=${() => void biosafety.loadSearchModelFromUrl()}
+                >Load EmbeddingGemma-2</button>
+                <button
+                  id="btn-upload-embeddinggemma"
+                  type="button"
+                  class="biosafety-ctrl-btn"
+                  title="Upload a local .litertlm embedding model for WebGPU vector search"
+                  @click=${() => this.embeddingModelInput?.click()}
+                >Upload Embed</button>
+              `}
+
+              <label class="biosafety-topk-label" for="biosafety-topk-select">
+                Top-K
+                <select
+                  id="biosafety-topk-select"
+                  class="biosafety-topk-select"
+                  .value=${String(biosafety.topK)}
+                  @change=${(e: Event) => {
+                    biosafety.setTopK(Number((e.target as HTMLSelectElement).value));
+                  }}
+                >
+                  <option value="3" ?selected=${biosafety.topK === 3}>3</option>
+                  <option value="5" ?selected=${biosafety.topK === 5}>5</option>
+                  <option value="8" ?selected=${biosafety.topK === 8}>8</option>
+                </select>
+              </label>
+
+              <button
+                id="btn-biosafety-all-sources"
+                type="button"
+                class="biosafety-ctrl-btn"
+                @click=${() => {
+                  biosafety.openAllCorpusSources();
+                  this.notifyOpenBiosafetyDrawer();
+                }}
+              >Sources (${biosafety.passages.length || 697})</button>
+
+              <button
+                id="btn-biosafety-open-pdf"
+                type="button"
+                class="biosafety-ctrl-btn"
+                @click=${() => {
+                  biosafety.openPdfViewer(1);
+                  this.notifyOpenBiosafetyDrawer();
+                }}
+              >BMBL PDF</button>
+
+              <button
+                id="btn-biosafety-terms"
+                type="button"
+                class="biosafety-ctrl-btn"
+                @click=${() => biosafety.openTermsModal()}
+              >Terms</button>
+
+              <button
+                id="btn-biosafety-disclaimer-toggle"
+                type="button"
+                class="biosafety-ctrl-btn"
+                aria-expanded=${biosafety.isDisclaimerExpanded ? 'true' : 'false'}
+                @click=${() => biosafety.toggleDisclaimerExpanded()}
+              >${biosafety.isDisclaimerExpanded ? 'Hide Details' : 'Disclaimer'}</button>
+            </div>
+          </div>
+
+          ${biosafety.isDisclaimerExpanded ? html`
+            <div class="biosafety-disclosure-panel" id="biosafety-disclosure-panel">
+              <p><strong>Illustrative Non-Clinical Demo:</strong> ${BIOSAFETY_SHORT_DISCLAIMER}</p>
+              <p>${BIOSAFETY_FULL_DISCLAIMER}</p>
+              <div class="biosafety-preset-row">
+                <span class="biosafety-preset-note">
+                  <strong>MedGemma 2 E4B:</strong> Works immediately with public Gemma 4 E2B/E4B WebGPU models, or select MedGemma 2 E4B (requires HAI-DEF HF access or a local &lt;4.0 GiB web <code>.litertlm</code> bundle).
+                </span>
+                <div class="biosafety-preset-btns">
+                  <button
+                    id="btn-select-medgemma2"
+                    type="button"
+                    class="biosafety-ctrl-btn accent"
+                    @click=${this.handleSelectMedGemmaPreset}
+                  >Select MedGemma 2 E4B (HF)</button>
+                  <button
+                    id="btn-upload-medgemma2"
+                    type="button"
+                    class="biosafety-ctrl-btn"
+                    @click=${() => {
+                      triggerLitertModelUpload(this.state, () => {
+                        this.requestUpdate();
+                      });
+                    }}
+                  >Upload .litertlm</button>
+                </div>
+              </div>
+            </div>
+          ` : nothing}
+        </div>
+      ` : nothing}
+
       <!-- Scrollable Messages Box with Subtle Top Fade Scrim -->
       <div
         class="messages-viewport ${this.hasScrollTop && !isMessagesEmpty ? 'has-scroll-top' : ''}"
@@ -1226,7 +1418,57 @@ export class LitertChatWindow extends LitElement {
         @touchstart=${this.handleMessagesTouchStart}
         @touchmove=${this.handleMessagesTouchMove}
       >
-        ${isMessagesEmpty ? html`
+        ${isMessagesEmpty ? (isBiosafety ? html`
+          <div class="empty-hero biosafety-hero">
+            <div class="hero-mark" aria-hidden="true">
+              <img src=${this.theme === 'light' ? './assets/LiteRT_Logo_Symbol-only_RGB_Color_Blue.svg' : './assets/LiteRT_Logo_Symbol-only_RGB_Color_Teal.svg'} alt="" />
+            </div>
+            <h2 class="hero-heading">Biosafety Docs Demo — Grounded BMBL RAG</h2>
+            <p class="hero-subtitle">
+              Illustrative on-device retrieval-augmented generation over <strong>${BMBL_SHORT_TITLE}</strong> with <strong>${cleanModelName}</strong> ${runtimeLead}. Select an example question to retrieve verbatim passages and verify inline page citations in the bundled PDF.
+            </p>
+
+            <ul class="capability-row" aria-label="Biosafety RAG capabilities">
+              <li class="capability-tag">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                </svg>
+                ${biosafety?.passages.length || 697} Verbatim BMBL Passages
+              </li>
+              <li class="capability-tag">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+                Direct Quotes &amp; Page Citations
+              </li>
+              <li class="capability-tag">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+                100% On-Device RAG &amp; PDF Viewer
+              </li>
+            </ul>
+
+            <div class="biosafety-starters-grid" role="group" aria-label="BMBL example questions">
+              ${BIOSAFETY_EXAMPLE_PROMPTS.map((item, idx) => html`
+                <button
+                  type="button"
+                  class="btn-biosafety-starter ${
+                      idx === BIOSAFETY_EXAMPLE_PROMPTS.length - 1 ? 'wide-span' : ''}"
+                  data-prompt-id=${item.id}
+                  title=${isOfflineUncached ? offlineSendTitle : item.prompt}
+                  ?disabled=${isLoading || isGenerating || isOfflineUncached}
+                  @click=${() => this.runBiosafetyExamplePrompt(item.prompt)}
+                >
+                  <span class="biosafety-starter-meta">${item.sectionHint}</span>
+                  <span class="biosafety-starter-title">${item.title}</span>
+                  <span class="biosafety-starter-prompt">${item.prompt}</span>
+                </button>
+              `)}
+            </div>
+          </div>
+        ` : html`
           <div class="empty-hero">
             <div class="hero-mark" aria-hidden="true">
               <img src=${this.theme === 'light' ? './assets/LiteRT_Logo_Symbol-only_RGB_Color_Blue.svg' : './assets/LiteRT_Logo_Symbol-only_RGB_Color_Teal.svg'} alt="" />
@@ -1276,7 +1518,7 @@ export class LitertChatWindow extends LitElement {
               `)}
             </div>` : nothing}
           </div>
-        ` : ''}
+        `) : ''}
 
         <!-- Active bubbles mapping -->
         ${this.state.chatSession.messages.map((msg, idx) => html`
@@ -1312,6 +1554,32 @@ export class LitertChatWindow extends LitElement {
             <span>Latest</span>
           </button>
         ` : ''}
+
+        ${isBiosafety && !isMessagesEmpty && biosafety?.showExamplePromptsInChat ? html`
+          <div class="biosafety-inchat-strip" role="region" aria-label="BMBL example questions">
+            <div class="biosafety-inchat-header">
+              <span>BMBL (6th Ed.) Fixed Example Questions</span>
+              <button
+                type="button"
+                class="biosafety-ctrl-btn"
+                @click=${() => biosafety.toggleExamplePromptsInChat()}
+              >Close</button>
+            </div>
+            <div class="biosafety-inchat-pills">
+              ${BIOSAFETY_EXAMPLE_PROMPTS.map(item => html`
+                <button
+                  type="button"
+                  class="btn-biosafety-inchat-prompt"
+                  data-prompt-id=${item.id}
+                  title=${item.prompt}
+                  ?disabled=${isLoading || isGenerating || isOfflineUncached}
+                  @click=${() => this.runBiosafetyExamplePrompt(item.prompt)}
+                >${item.title}</button>
+              `)}
+            </div>
+          </div>
+        ` : nothing}
+
         <input
           type="file"
           id="media-input"
@@ -1389,6 +1657,30 @@ export class LitertChatWindow extends LitElement {
             </div>
           ` : nothing}
 
+          ${isBiosafetyLocked ? html`
+            <div id="biosafety-locked-notice" class="biosafety-locked-notice">
+              <span class="biosafety-locked-copy">
+                In this illustrative demo, fixed example questions are used so every response can be verified against ${BMBL_SHORT_TITLE}.
+              </span>
+              <div class="biosafety-locked-actions">
+                ${!isMessagesEmpty ? html`
+                  <button
+                    id="btn-toggle-inchat-examples"
+                    type="button"
+                    class="biosafety-ctrl-btn accent"
+                    @click=${() => biosafety?.toggleExamplePromptsInChat()}
+                  >${biosafety?.showExamplePromptsInChat ? 'Hide Examples' : 'Example Questions'}</button>
+                ` : nothing}
+                <button
+                  id="btn-unlock-custom-questions"
+                  type="button"
+                  class="biosafety-ctrl-btn"
+                  @click=${this.handleUnlockCustomQuestions}
+                >Unlock custom questions</button>
+              </div>
+            </div>
+          ` : nothing}
+
           <!--
             Lit intentionally renders no children here; setEditorParts and the
             browser own the contents so the caret is never clobbered by a
@@ -1397,11 +1689,12 @@ export class LitertChatWindow extends LitElement {
           <div
             id="chat-input"
             class="editor"
-            contenteditable=${isLoading ? 'false' : 'true'}
+            style=${isBiosafetyLocked ? 'display: none;' : nothing}
+            contenteditable=${isLoading || isBiosafetyLocked ? 'false' : 'true'}
             role="textbox"
             aria-multiline="true"
             aria-label="Message"
-            aria-disabled=${isLoading ? 'true' : 'false'}
+            aria-disabled=${isLoading || isBiosafetyLocked ? 'true' : 'false'}
             data-placeholder=${editorPlaceholder}
             @input=${this.updateEmptyState}
             @keyup=${this.handleEditorSelect}
@@ -1511,67 +1804,87 @@ export class LitertChatWindow extends LitElement {
                   </div>
                 ` : nothing}
               </div>
+
+              ${isBiosafety && biosafety?.allowCustomQuestions ? html`
+                ${!isMessagesEmpty ? html`
+                  <button
+                    id="btn-toggle-inchat-examples"
+                    type="button"
+                    class="biosafety-ctrl-btn"
+                    @click=${() => biosafety.toggleExamplePromptsInChat()}
+                  >${biosafety.showExamplePromptsInChat ? 'Hide Examples' : 'Examples'}</button>
+                ` : nothing}
+                <button
+                  id="btn-lock-fixed-questions"
+                  type="button"
+                  class="biosafety-ctrl-btn"
+                  title="Return to the 5 fixed verifiable BMBL example prompts"
+                  @click=${() => biosafety.setAllowCustomQuestions(false)}
+                >Lock to 5 examples</button>
+              ` : nothing}
             </div>
 
             <div class="composer-tools-right">
-              <div class="composer-media-tools ${this.isRecording ? 'is-recording' : ''}">
-                <button
-                  id="btn-add-media"
-                  type="button"
-                  class="btn-icon"
-                  title=${mediaUi.addMediaTitle}
-                  aria-label=${mediaUi.addMediaAriaLabel}
-                  ?disabled=${isLoading || allMediaOff}
-                  @mousedown=${(e: Event) => e.preventDefault()}
-                  @click=${() => this.mediaInput?.click()}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="12" y1="5" x2="12" y2="19"></line>
-                    <line x1="5" y1="12" x2="19" y2="12"></line>
-                  </svg>
-                </button>
-                <button
-                  id="btn-camera"
-                  type="button"
-                  class="btn-icon"
-                  title=${cameraTitle}
-                  aria-label=${cameraAriaLabel}
-                  ?disabled=${isLoading || visionOff}
-                  @mousedown=${(e: Event) => e.preventDefault()}
-                  @click=${this.openCamera}
-                >
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                    <circle cx="12" cy="13" r="4"></circle>
-                  </svg>
-                </button>
-                <button
-                  id="btn-record"
-                  type="button"
-                  class="btn-icon ${this.isRecording ? 'recording' : ''}"
-                  title=${recordTitle}
-                  aria-label=${recordAriaLabel}
-                  ?disabled=${isLoading || audioOff}
-                  @mousedown=${(e: Event) => e.preventDefault()}
-                  @click=${this.toggleRecording}
-                >${this.isRecording ? html`⏹ ${Math.floor(this.recordingSeconds / 60)}:${
-                    String(this.recordingSeconds % 60).padStart(2, '0')}` : html`
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                    <line x1="12" y1="19" x2="12" y2="23"></line>
-                    <line x1="8" y1="23" x2="16" y2="23"></line>
-                  </svg>
-                `}</button>
-                ${this.isRecording ? html`
+              ${!isBiosafety ? html`
+                <div class="composer-media-tools ${this.isRecording ? 'is-recording' : ''}">
                   <button
+                    id="btn-add-media"
                     type="button"
-                    class="btn-cancel-record"
+                    class="btn-icon"
+                    title=${mediaUi.addMediaTitle}
+                    aria-label=${mediaUi.addMediaAriaLabel}
+                    ?disabled=${isLoading || allMediaOff}
                     @mousedown=${(e: Event) => e.preventDefault()}
-                    @click=${this.cancelRecording}
-                  >Cancel</button>
-                ` : ''}
-              </div>
+                    @click=${() => this.mediaInput?.click()}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19"></line>
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                  </button>
+                  <button
+                    id="btn-camera"
+                    type="button"
+                    class="btn-icon"
+                    title=${cameraTitle}
+                    aria-label=${cameraAriaLabel}
+                    ?disabled=${isLoading || visionOff}
+                    @mousedown=${(e: Event) => e.preventDefault()}
+                    @click=${this.openCamera}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                      <circle cx="12" cy="13" r="4"></circle>
+                    </svg>
+                  </button>
+                  <button
+                    id="btn-record"
+                    type="button"
+                    class="btn-icon ${this.isRecording ? 'recording' : ''}"
+                    title=${recordTitle}
+                    aria-label=${recordAriaLabel}
+                    ?disabled=${isLoading || audioOff}
+                    @mousedown=${(e: Event) => e.preventDefault()}
+                    @click=${this.toggleRecording}
+                  >${this.isRecording ? html`⏹ ${Math.floor(this.recordingSeconds / 60)}:${
+                      String(this.recordingSeconds % 60).padStart(2, '0')}` : html`
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                      <line x1="12" y1="19" x2="12" y2="23"></line>
+                      <line x1="8" y1="23" x2="16" y2="23"></line>
+                    </svg>
+                  `}</button>
+                  ${this.isRecording ? html`
+                    <button
+                      type="button"
+                      class="btn-cancel-record"
+                      @mousedown=${(e: Event) => e.preventDefault()}
+                      @click=${this.cancelRecording}
+                    >Cancel</button>
+                  ` : ''}
+                </div>
+              ` : nothing}
               ${isGenerating ? html`
                 <button
                   type="button"
@@ -1579,7 +1892,7 @@ export class LitertChatWindow extends LitElement {
                   aria-label="Stop generating"
                   @click=${this.handleStopGeneration}
                 ><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>Stop</button>
-              ` : html`
+              ` : !isBiosafetyLocked ? html`
                 <button
                   id="btn-send"
                   type="button"
@@ -1590,7 +1903,7 @@ export class LitertChatWindow extends LitElement {
                   ?disabled=${isLoading || !this.hasPromptContent || isOfflineUncached}
                   @click=${this.triggerSendMessage}
                 >${isLoading ? html`<span class="btn-spinner" aria-hidden="true"></span>` : isOfflineUncached ? html`<svg class="send-icon-offline" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="1" y1="1" x2="23" y2="23"></line><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path><path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>` : html`<svg class="send-icon-up" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>${needsWeightDownload ? html`<svg class="send-icon-download" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>` : nothing}`}<span class="send-btn-label">${sendLabel}</span></button>
-              `}
+              ` : nothing}
             </div>
           </div>
         </div>

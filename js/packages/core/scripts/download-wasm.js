@@ -32,7 +32,12 @@ if (!fs.existsSync(packageJsonPath)) {
 }
 
 const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-const version = packageJson.version;
+const rawVersion = packageJson.version;
+// Unstamped local development checkouts carry placeholder version 0.12.1; fetch
+// the current `nightly` WASM runtime so Gemma 4, MedGemma 2, and EmbeddingEngine
+// work out of the box after `npm install && npm run build`.
+const version = process.env.LITERTLM_WASM_VERSION ||
+    (rawVersion === '0.12.1' ? 'nightly' : rawVersion);
 const cdnBaseUrl = `https://cdn.jsdelivr.net/npm/@litert-lm/core@${version}/wasm`;
 
 const files = [
@@ -55,6 +60,9 @@ const modelCacheWasmDestDir =
 if (!fs.existsSync(destDir)) {
   fs.mkdirSync(destDir, { recursive: true });
 }
+if (!fs.existsSync(modelCacheWasmDestDir)) {
+  fs.mkdirSync(modelCacheWasmDestDir, { recursive: true });
+}
 
 function downloadFile(url, destPath, filename, redirectCount = 0) {
   if (redirectCount > 5) {
@@ -70,6 +78,7 @@ function downloadFile(url, destPath, filename, redirectCount = 0) {
     }
 
     if (response.statusCode !== 200) {
+      response.resume();
       console.error(`[Prebuild] Failed to download ${filename}: HTTP ${response.statusCode}`);
       return;
     }

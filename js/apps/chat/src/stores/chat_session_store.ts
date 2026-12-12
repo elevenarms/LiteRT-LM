@@ -17,9 +17,11 @@
 import {AutoToolChat, ChatInterface, ContentPart, ConversationConfig, Message, MessageLike, SamplerType, ToolProgressEvent} from '@litert-lm/core';
 import {z} from 'zod';
 
+import {BIOSAFETY_SYSTEM_PROMPT, buildBiosafetyGroundedPrompt, normalizeBiosafetyMarkdown, RetrievedGuidelinePassage, RetrievedGuidelinePassageSchema} from '../biosafety/biosafety_constants.js';
 import {CodeSandbox} from '../components/code_sandbox.js';
 import {createObjectUrl} from '../components/util.js';
 
+import type {BiosafetyRagStore} from './biosafety_rag_store.js';
 import {ModelLoaderService} from './model_loader_service.js';
 import {DEFAULT_MODEL_CONFIG, ExperimentalSettingsInput, findModel, getModalityConfigs, migrateModelPath, ModelSettings, SettingsStore} from './settings_store.js';
 import {createEnabledTools} from './tools.js';
@@ -70,6 +72,7 @@ const StoredMessageSchema = z.object({
   senderName: z.string(),
   thoughtText: z.string().optional(),
   toolCalls: z.array(StoredToolCallSchema).optional(),
+  biosafetySources: z.array(RetrievedGuidelinePassageSchema).optional(),
   stopped: z.boolean().optional(),
   prefillSpeed: z.string().optional(),
   decodeSpeed: z.string().optional(),
@@ -296,6 +299,7 @@ export class ChatSessionStore {
   private deleteToastTimer: ReturnType<typeof setTimeout>|null = null;
   private activeMsgIndex: number|null = null;
   private pendingToolCalls: StoredToolCall[] = [];
+  private activeBiosafetyEnabled = false;
 
   /**
    * Media attached to prompts during this page's lifetime, by id. Saved
@@ -309,7 +313,8 @@ export class ChatSessionStore {
       private readonly settings: SettingsStore,
       private readonly modelLoader: ModelLoaderService,
       private readonly updateStatus: (msg: string) => void,
-      private readonly storage: Storage = window.localStorage) {
+      private readonly storage: Storage = window.localStorage,
+      private readonly biosafetyStore?: BiosafetyRagStore) {
     this.loadSavedConversationsIndex();
   }
 
@@ -547,14 +552,23 @@ export class ChatSessionStore {
       this.activeConversation = null;
     }
 
-    const config =
-        getUserConversationConfig(this.settings.modelSettings, this.messages);
+    const isBiosafety = Boolean(this.biosafetyStore?.isEnabled);
+    const effectiveSettings: ModelSettings = isBiosafety ? {
+      ...this.settings.modelSettings,
+      systemPrompt:
+          this.settings.modelSettings.systemPrompt.trim() ||
+          BIOSAFETY_SYSTEM_PROMPT,
+    } :
+                                                           this.settings.modelSettings;
+    const config = getUserConversationConfig(effectiveSettings, this.messages);
 
     this.activeConversation = new AutoToolChat({
       engine: this.modelLoader.engine,
       config,
-      tools: createEnabledTools(
-          this.settings.disabledTools, {codeSandbox: this.codeSandbox}),
+      tools: isBiosafety ?
+          [] :
+          createEnabledTools(
+              this.settings.disabledTools, {codeSandbox: this.codeSandbox}),
       onToolProgress: (e: ToolProgressEvent) => {
         const record: StoredToolCall = {
           id: e.id,
@@ -593,12 +607,15 @@ export class ChatSessionStore {
     });
 
     this.activeModelSettings = structuredClone(this.settings.modelSettings);
+    this.activeBiosafetyEnabled = isBiosafety;
     this.updateStatus('Model loaded and ready.');
   }
 
   private needsNewSession(settings: ModelSettings): boolean {
     if (!this.activeConversation || !this.activeModelSettings) return true;
-    return this.activeModelSettings.selectedModelPath !== settings.selectedModelPath ||
+    const isBiosafety = Boolean(this.biosafetyStore?.isEnabled);
+    return this.activeBiosafetyEnabled !== isBiosafety ||
+           this.activeModelSettings.selectedModelPath !== settings.selectedModelPath ||
            this.activeModelSettings.contextLength !== settings.contextLength ||
            this.activeModelSettings.maxOutputTokens !== settings.maxOutputTokens ||
            this.activeModelSettings.samplerType !== settings.samplerType ||
@@ -621,6 +638,14 @@ export class ChatSessionStore {
         typeof prompt === 'string' ? [{type: 'text', text: prompt}] : prompt);
     if (this.isGenerating || !promptHasContent(parts)) return;
 
+    const isBiosafety = Boolean(this.biosafetyStore?.isEnabled);
+    if (isBiosafety && !this.biosafetyStore!.isTermsAccepted) {
+      this.biosafetyStore!.openTermsModal();
+      this.updateStatus(
+          'Review and accept the MedGemma 2 Terms & Disclaimer to continue.');
+      return;
+    }
+
     const disabledMediaMessage = getDisabledMediaMessage(parts, this.settings);
     if (disabledMediaMessage) {
       this.updateStatus(disabledMediaMessage);
@@ -640,9 +665,21 @@ export class ChatSessionStore {
 
     this.isGenerating = true;
     this.isCancelled = false;
-    this.updateStatus('Thinking...');
 
     const promptText = promptPartsToText(parts);
+    let retrievedSources: RetrievedGuidelinePassage[] = [];
+    if (isBiosafety && this.biosafetyStore) {
+      this.updateStatus('Retrieving CDC/NIH BMBL passages...');
+      try {
+        retrievedSources =
+            await this.biosafetyStore.retrievePassages(promptText);
+      } catch (e) {
+        console.warn('[BiosafetyRAG] Passage retrieval failed:', e);
+      }
+    }
+
+    this.updateStatus('Thinking...');
+
     const hasMedia = parts.some(p => p.type === 'media');
     const userMsg: StoredMessage = {
       role: 'user',
@@ -659,23 +696,42 @@ export class ChatSessionStore {
     this.messages.push(userMsg);
     this.commitActiveChatHistory();
 
+    const effectiveTextForModel =
+        isBiosafety && retrievedSources.length > 0 ?
+        buildBiosafetyGroundedPrompt(promptText, retrievedSources) :
+        promptText;
+
     // Keep plain-text prompts as strings; send prompts with media as an
     // ordered content array so each image or audio clip sits where the user
     // placed it.
     const modelMessage: MessageLike = hasMedia ? {
       role: 'user',
-      content: parts.map(
-          (p): ContentPart => p.type === 'text' ?
-              {type: 'text', text: p.text} :
-              {type: p.media.kind, data: p.media.blob}),
+      content: isBiosafety && retrievedSources.length > 0 ?
+          [
+            ...parts.filter(p => p.type === 'media')
+                .map(
+                    (p): ContentPart =>
+                        ({type: p.media.kind, data: p.media.blob})),
+            {type: 'text', text: effectiveTextForModel},
+          ] :
+          parts.map(
+              (p): ContentPart => p.type === 'text' ?
+                  p :
+                  {type: p.media.kind, data: p.media.blob}),
     } :
-                                                 promptText;
+                                                 effectiveTextForModel;
 
     const modelName =
         findModel(this.settings, this.settings.selectedModelPath)?.name ||
         this.settings.selectedModelPath.split('/').pop() || 'Assistant';
-    const assistantMsg: StoredMessage =
-        {role: 'assistant', text: '', senderName: modelName, thoughtText: ''};
+    const assistantMsg: StoredMessage = {
+      role: 'assistant',
+      text: '',
+      senderName: modelName,
+      thoughtText: '',
+      ...(retrievedSources.length > 0 ? {biosafetySources: retrievedSources} :
+                                        {}),
+    };
     this.messages.push(assistantMsg);
     this.updateCallback();
 
@@ -720,9 +776,12 @@ export class ChatSessionStore {
               (firstPart?.type === 'text' ? firstPart.text : '');
 
           fullResponseText += newChunkText;
+          const displayResponse = retrievedSources.length > 0 ?
+              normalizeBiosafetyMarkdown(fullResponseText) :
+              fullResponseText;
           this.messages[activeMsgIndex] = {
             ...this.messages[activeMsgIndex]!,
-            text: fullResponseText
+            text: displayResponse
           };
         }
 
@@ -762,7 +821,9 @@ export class ChatSessionStore {
         }
         this.messages[activeMsgIndex] = {
           ...this.messages[activeMsgIndex]!,
-          text: fullResponseText,
+          text: retrievedSources.length > 0 ?
+              normalizeBiosafetyMarkdown(fullResponseText) :
+              fullResponseText,
           stopped: true,
           ...(prefillSpeed ? {prefillSpeed} : {}),
           ...(decodeSpeed ? {decodeSpeed} : {}),
@@ -789,7 +850,9 @@ export class ChatSessionStore {
       if (this.isCancelled) {
         this.messages[activeMsgIndex] = {
           ...this.messages[activeMsgIndex]!,
-          text: fullResponseText,
+          text: retrievedSources.length > 0 ?
+              normalizeBiosafetyMarkdown(fullResponseText) :
+              fullResponseText,
           stopped: true,
           ...(tokenCount > 0 ? {tokensCount: tokenCount.toString()} : {}),
         };
