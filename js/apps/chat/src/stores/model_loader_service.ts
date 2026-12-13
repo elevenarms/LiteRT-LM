@@ -648,6 +648,22 @@ export class ModelLoaderService {
 
       let modelInput: ReadableStream<Uint8Array>;
 
+      let loadedFromCacheUrl: string|null = null;
+
+      const formatFetchFailure = (res: Response, url: string): string => {
+        const statusLabel =
+            `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
+        if ((res.status === 401 || res.status === 403) &&
+            /medgemma-2/i.test(url)) {
+          return `Hugging Face ${statusLabel} (gated HAI-DEF repo, and the raw 4.7 GB file exceeds Chrome's 4.0 GiB wasm32 limit). Run: python3 js/apps/chat/scripts/prepare_medgemma2_web.py`;
+        }
+        if ((res.status === 401 || res.status === 403) &&
+            url.includes('huggingface.co')) {
+          return `Hugging Face ${statusLabel} (gated repository). Accept the model license and download/upload a local .litertlm bundle.`;
+        }
+        return `Failed to fetch model (${statusLabel})`;
+      };
+
       if (modelPath.startsWith('local-dir://')) {
         if (!this.localDirService) {
           throw new Error('Local directory service not available.');
@@ -677,7 +693,7 @@ export class ModelLoaderService {
             signal: abortController.signal,
           });
           if (!response.ok) {
-            throw new Error(`Failed to fetch model: ${response.statusText}`);
+            throw new Error(formatFetchFailure(response, modelUrl));
           }
           if (!response.body) {
             throw new Error('Model response body is empty.');
@@ -706,6 +722,7 @@ export class ModelLoaderService {
             throw new Error('Cached model response body is null.');
           }
           this.updateStatus(`Loading cached weights (${modelFilename})...`);
+          loadedFromCacheUrl = modelUrl;
 
           const totalBytes =
               Number(cachedResponse.headers.get('content-length') || '0');
@@ -723,7 +740,7 @@ export class ModelLoaderService {
             signal: abortController.signal,
           });
           if (!response.ok) {
-            throw new Error(`Failed to fetch model: ${response.statusText}`);
+            throw new Error(formatFetchFailure(response, modelUrl));
           }
           if (!response.body) {
             throw new Error('Model response body is empty.');
@@ -772,12 +789,33 @@ export class ModelLoaderService {
 
       this.updateStatus(`Compiling Model (${modelFilename})...`);
 
-      this.engine = await this.createEngine({
-        ...buildUserEngineConfig(modelInput, settings),
-        benchmarkEnabled: true,
-      });
+      try {
+        this.engine = await this.createEngine({
+          ...buildUserEngineConfig(modelInput, settings),
+          benchmarkEnabled: true,
+        });
+      } catch (compileErr) {
+        // If loading from a previously cached response failed with a stream or
+        // container corruption error, evict the bad cache entry so the next
+        // attempt re-downloads cleanly.
+        const msg = String(
+            (compileErr as {message?: string})?.message ?? compileErr);
+        if (loadedFromCacheUrl && window.caches &&
+            !/no gpu adapter/i.test(msg) && !WASM_OOM_ERROR_PATTERN.test(msg)) {
+          try {
+            const cache = await window.caches.open('litertlm-models');
+            await cache.delete(loadedFromCacheUrl);
+            await this.updateCacheSize();
+          } catch {}
+        }
+        throw compileErr;
+      }
 
-      this.loadedSettings = structuredClone(settings);
+      try {
+        this.loadedSettings = structuredClone(settings);
+      } catch {
+        this.loadedSettings = JSON.parse(JSON.stringify(settings)) as ModelSettings;
+      }
 
       const loadTimeSec = (performance.now() - startTime) / 1000;
       this.metricLoadTime = `${loadTimeSec.toFixed(2)}s`;

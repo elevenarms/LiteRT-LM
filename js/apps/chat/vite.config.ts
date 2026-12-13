@@ -40,6 +40,9 @@ export default defineConfig(({command, mode}) => ({
       allow: [__dirname, path.resolve(__dirname, '../..')],
     }
   },
+  optimizeDeps: {
+    exclude: ['@litert-lm/core'],
+  },
   preview: {
     allowedHosts: true,
   },
@@ -198,6 +201,7 @@ export default defineConfig(({command, mode}) => ({
               res.writeHead(200, {
                 'Content-Type': contentType,
                 'Content-Length': stat.size,
+                'Cache-Control': 'no-store',
                 'Cross-Origin-Resource-Policy': 'cross-origin',
               });
               if (req.method === 'HEAD') {

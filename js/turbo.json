@@ -1,10 +1,10 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalEnv": ["SKIP_WASM_DOWNLOAD"],
+  "globalEnv": ["SKIP_WASM_DOWNLOAD", "LITERTLM_WASM_VERSION", "FORCE_WASM_DOWNLOAD"],
   "tasks": {
     "build": {
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": ["dist/**"],
+      "outputs": ["dist/**", "wasm/**"],
       "dependsOn": ["^build"]
     },
     "build-selfcontained": {
