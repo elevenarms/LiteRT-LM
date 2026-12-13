@@ -20,6 +20,7 @@ import {teeStream} from '../tee_stream.js';
 
 import {LocalDirectoryService} from './local_directory_service.js';
 import {parseModelReference} from './model_reference.js';
+import {createNativeLitertEngine} from './native_litert_engine.js';
 import {CPU_TEXT_WASM_WARNING_LABEL, CustomModel, DEFAULT_EXPERIMENTAL_CONFIG, DEFAULT_MODEL_CONFIG, EXPERIMENTAL_SETTING_KEYS, formatCachedBytes, getModalityConfigs, getModelKey, LEGACY_MODEL_PATHS, MODALITIES, ModalityBackend, ModalityConfig, type ModelLists, MODELS, ModelSettings} from './settings_store.js';
 
 export {getModelKey};
@@ -65,6 +66,13 @@ export function formatModelLoadError(
   const firstLine = rawMessage.split('\n')[0]!.trim();
   const modalities = getModalityConfigs(settings);
   const usesCpu = MODALITIES.some(m => modalities[m].backend === 'cpu');
+  const isMedGemma = /medgemma/i.test(settings.selectedModelPath ?? '');
+
+  if (isMedGemma &&
+      (WASM_OOM_ERROR_PATTERN.test(rawMessage) ||
+       WASM_ABORT_TRAP_PATTERN.test(rawMessage))) {
+    return 'Failed to load model: MedGemma 2 E4B exceeded Chrome\'s 4.00 GiB wasm32 memory cap. Run with the 64-bit native Mac sidecar instead: bash js/apps/chat/scripts/run_mac_demo.sh --native-medgemma2';
+  }
 
   if (WASM_OOM_ERROR_PATTERN.test(rawMessage)) {
     if (usesCpu) {
@@ -630,20 +638,42 @@ export class ModelLoaderService {
         };
 
     try {
-      if (!this.isWasmLoaded) {
-        this.updateStatus('Loading LiteRT WASM runtime...');
-        suppressKnownWasmWarnings();
-        const wasmPath = (import.meta.env.DEV || import.meta.env.MODE === 'selfcontained') ? './wasm' : undefined;
-        await this.loadWasm(wasmPath);
-        this.isWasmLoaded = true;
-      }
-
       if (this.engine) {
         try {
           await this.engine.close();
         } catch (e) {
         }
         this.engine = null;
+      }
+
+      if (modelPath.startsWith('native://')) {
+        this.updateStatus(
+            'Connecting to 64-bit native LiteRT-LM engine...');
+        this.engine = await createNativeLitertEngine(
+            modelPath,
+            settings.contextLength ?? DEFAULT_MODEL_CONFIG.contextLength);
+        try {
+          this.loadedSettings = structuredClone(settings);
+        } catch {
+          this.loadedSettings =
+              JSON.parse(JSON.stringify(settings)) as ModelSettings;
+        }
+        const loadTimeSec = (performance.now() - startTime) / 1000;
+        this.metricLoadTime = `${loadTimeSec.toFixed(2)}s`;
+        await onModelLoaded();
+        this.isModelLoading = false;
+        this.downloadProgresses.delete(modelKey);
+        this.downloadSpeeds.delete(modelKey);
+        this.updateCallback();
+        return;
+      }
+
+      if (!this.isWasmLoaded) {
+        this.updateStatus('Loading LiteRT WASM runtime...');
+        suppressKnownWasmWarnings();
+        const wasmPath = (import.meta.env.DEV || import.meta.env.MODE === 'selfcontained') ? './wasm' : undefined;
+        await this.loadWasm(wasmPath);
+        this.isWasmLoaded = true;
       }
 
       let modelInput: ReadableStream<Uint8Array>;
@@ -655,7 +685,7 @@ export class ModelLoaderService {
             `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
         if ((res.status === 401 || res.status === 403) &&
             /medgemma-2/i.test(url)) {
-          return `Hugging Face ${statusLabel} (gated HAI-DEF repo, and the raw 4.7 GB file exceeds Chrome's 4.0 GiB wasm32 limit). Run: python3 js/apps/chat/scripts/prepare_medgemma2_web.py`;
+          return `Hugging Face ${statusLabel} (gated HAI-DEF repo, and the raw 4.7 GB file exceeds Chrome's 4.0 GiB wasm32 limit). Run: bash js/apps/chat/scripts/run_mac_demo.sh --native-medgemma2`;
         }
         if ((res.status === 401 || res.status === 403) &&
             url.includes('huggingface.co')) {
@@ -664,6 +694,9 @@ export class ModelLoaderService {
         return `Failed to fetch model (${statusLabel})`;
       };
 
+      const isLocalServerModel =
+          /^(\.\/|\/)?models\/[^?#]+\.litertlm$/i.test(modelPath);
+
       if (modelPath.startsWith('local-dir://')) {
         if (!this.localDirService) {
           throw new Error('Local directory service not available.');
@@ -671,7 +704,7 @@ export class ModelLoaderService {
         this.updateStatus(`Loading local directory model ${modelFilename}...`);
         const file = await this.localDirService.getFile(modelPath);
         modelInput = file.stream();
-      } else if (!window.caches) {
+      } else if (isLocalServerModel || !window.caches) {
         const memFile = this.inMemoryModels.get(modelPath) ??
             this.inMemoryModels.get(modelKey);
         if (memFile) {
@@ -685,7 +718,10 @@ export class ModelLoaderService {
           this.downloadProgresses.set(modelKey, 0);
           this.downloadSpeeds.set(modelKey, '0 MB / 0 MB');
           this.updateCallback();
-          this.updateStatus(`Downloading weights (${modelFilename})...`);
+          this.updateStatus(
+              isLocalServerModel ?
+                  `Streaming local model (${modelFilename})...` :
+                  `Downloading weights (${modelFilename})...`);
 
           abortController = new AbortController();
           this.downloadAbortController = abortController;

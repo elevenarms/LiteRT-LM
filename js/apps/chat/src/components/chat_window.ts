@@ -22,10 +22,11 @@ import {SUPPORTED_IMAGE_MIME_TYPES} from '@litert-lm/core';
 import {html, LitElement, nothing, render, svg} from 'lit';
 import {customElement, property, query, state} from 'lit/decorators.js';
 
-import {BIOSAFETY_EXAMPLE_PROMPTS, BIOSAFETY_FULL_DISCLAIMER, BIOSAFETY_SHORT_DISCLAIMER, BMBL_SHORT_TITLE, MEDGEMMA_2_LOCAL_WEB_MODEL, MEDGEMMA_2_MODEL} from '../biosafety/biosafety_constants.js';
+import {BIOSAFETY_EXAMPLE_PROMPTS, BIOSAFETY_FULL_DISCLAIMER, BIOSAFETY_SHORT_DISCLAIMER, BMBL_SHORT_TITLE, MEDGEMMA_2_LOCAL_WEB_MODEL, MEDGEMMA_2_MODEL, MEDGEMMA_2_NATIVE_MODEL} from '../biosafety/biosafety_constants.js';
 import {LlmChatStateController} from '../state_controller.js';
 import {getDisabledMediaMessage, MediaKind, promptHasContent, PromptMedia, PromptPart, promptPartsToText} from '../stores/chat_session_store.js';
 import {getModelKey} from '../stores/model_loader_service.js';
+import {checkNativeLitertHealth} from '../stores/native_litert_engine.js';
 import {formatCachedBytes, getMediaUiCopy, getModalityConfigs, type MediaUiCopy, selectCustomModel} from '../stores/settings_store.js';
 import {sharedStyles} from '../styles/shared_styles.js';
 import {AudioRecorder, toSupportedAudio} from '../utils/audio.js';
@@ -1134,24 +1135,46 @@ export class LitertChatWindow extends LitElement {
   private handleSelectMedGemmaPreset() {
     selectCustomModel(this.state.settings, {...MEDGEMMA_2_MODEL});
     this.setStatus(
-        'Selected MedGemma 2 E4B (run scripts/prepare_medgemma2_web.py for local <4 GiB WebGPU bundle, or upload .litertlm).');
+        'Selected MedGemma 2 E4B (checking local 64-bit native sidecar & WebGPU bundles...).');
     this.requestUpdate();
 
-    void window.fetch(MEDGEMMA_2_LOCAL_WEB_MODEL.path, {method: 'HEAD'})
-        .then((res) => {
-          const contentType = res.headers.get('content-type') ?? '';
-          if (!res.ok || contentType.includes('text/html')) return;
+    void (async () => {
+      const nativeHealth = await checkNativeLitertHealth();
+      if (nativeHealth) {
+        selectCustomModel(this.state.settings, {
+          ...MEDGEMMA_2_NATIVE_MODEL,
+          size: nativeHealth.size_bytes ?
+              `${formatCachedBytes(nativeHealth.size_bytes)} · Native` :
+              MEDGEMMA_2_NATIVE_MODEL.size,
+        });
+        this.setStatus(
+            `Selected MedGemma 2 E4B (64-bit Native ${
+                (nativeHealth.backend ?? 'gpu').toUpperCase()} sidecar ready — bypasses 4 GiB wasm32 limit).`);
+        this.requestUpdate();
+        return;
+      }
+
+      try {
+        const res = await window.fetch(
+            MEDGEMMA_2_LOCAL_WEB_MODEL.path, {method: 'HEAD'});
+        const contentType = res.headers.get('content-type') ?? '';
+        if (res.ok && !contentType.includes('text/html')) {
           const len = Number(res.headers.get('content-length') || '0');
+          // Disable unused Vision & Audio executors for Biosafety text RAG to
+          // save ~600 MB of peak wasm32 linear memory during Engine.create().
+          this.state.settings.visionBackend = 'off';
+          this.state.settings.audioBackend = 'off';
           selectCustomModel(this.state.settings, {
             ...MEDGEMMA_2_LOCAL_WEB_MODEL,
             size: len > 0 ? formatCachedBytes(len) :
                             MEDGEMMA_2_LOCAL_WEB_MODEL.size,
           });
           this.setStatus(
-              'Selected local MedGemma 2 E4B Web bundle (./models/medgemma-2-e4b-it-web.litertlm). Click Load Model to start.');
+              'Selected local MedGemma 2 E4B Web bundle (Vision/Audio disabled to fit <4 GiB wasm32 memory).');
           this.requestUpdate();
-        })
-        .catch(() => {});
+        }
+      } catch {}
+    })();
   }
 
   private handleUnlockCustomQuestions() {

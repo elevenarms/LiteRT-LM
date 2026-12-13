@@ -16,12 +16,13 @@
 
 import {ReactiveController, ReactiveControllerHost} from 'lit';
 
+import {MEDGEMMA_2_NATIVE_MODEL} from './biosafety/biosafety_constants.js';
 import {BiosafetyRagStore} from './stores/biosafety_rag_store.js';
 import {ChatSessionStore, ConversationMeta, getIdleStatus, StoredMessage} from './stores/chat_session_store.js';
 import {LocalDirectoryService} from './stores/local_directory_service.js';
 import {ConfirmDialogOptions, inferCustomModelFromCacheKey, ModelLoaderService} from './stores/model_loader_service.js';
 import {loadModelFromUrl} from './stores/model_url_parameter.js';
-import {CustomModel, getModelKey, SettingsStore} from './stores/settings_store.js';
+import {CustomModel, getModelKey, selectCustomModel, SettingsStore} from './stores/settings_store.js';
 
 export type {ConfirmDialogOptions, ConversationMeta, StoredMessage};
 
@@ -195,6 +196,10 @@ export class LlmChatStateController implements ReactiveController {
     this.biosafety.applyUrlParameters(window.location.search);
     if (this.biosafety.isEnabled) {
       void this.biosafety.ensureCorpusLoaded();
+    }
+    if (new URLSearchParams(window.location.search).get('native_medgemma') ===
+        '1') {
+      selectCustomModel(this.settings, {...MEDGEMMA_2_NATIVE_MODEL});
     }
     const handledByDevHook = devHooks.onConnected?.(this) ?? false;
     void this.modelLoader.updateCacheSize();

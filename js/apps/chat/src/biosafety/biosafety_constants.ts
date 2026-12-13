@@ -60,7 +60,18 @@ export const MEDGEMMA_2_LOCAL_WEB_MODEL = {
   name: 'MedGemma 2 E4B (Web)',
   filename: 'medgemma-2-e4b-it-web.litertlm',
   path: MEDGEMMA_2_LOCAL_WEB_PATH,
-  size: '3.4 GB',
+  size: '3.0 GB',
+} as const;
+
+/** Same-origin Vite proxy prefix for the 64-bit native Mac LiteRT-LM sidecar. */
+export const NATIVE_LITERT_API_BASE = '/api/native-litert';
+
+/** Virtual model URI for the 64-bit native Mac LiteRT-LM sidecar (bypasses 4 GiB wasm32 limit). */
+export const MEDGEMMA_2_NATIVE_MODEL = {
+  name: 'MedGemma 2 E4B (64-bit Native)',
+  filename: 'medgemma-2-e4b-it.litertlm',
+  path: 'native://medgemma-2-e4b-it',
+  size: '4.7 GB · Native',
 } as const;
 
 /** Public EmbeddingGemma-2 740M `.litertlm` model URL for WebGPU retrieval. */

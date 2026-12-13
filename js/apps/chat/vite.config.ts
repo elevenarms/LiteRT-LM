@@ -38,13 +38,25 @@ export default defineConfig(({command, mode}) => ({
     },
     fs: {
       allow: [__dirname, path.resolve(__dirname, '../..')],
-    }
+    },
+    proxy: {
+      '/api/native-litert': {
+        target: 'http://127.0.0.1:9381',
+        changeOrigin: true,
+      },
+    },
   },
   optimizeDeps: {
     exclude: ['@litert-lm/core'],
   },
   preview: {
     allowedHosts: true,
+    proxy: {
+      '/api/native-litert': {
+        target: 'http://127.0.0.1:9381',
+        changeOrigin: true,
+      },
+    },
   },
   plugins: [
     {

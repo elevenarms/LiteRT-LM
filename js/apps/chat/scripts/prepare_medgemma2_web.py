@@ -138,10 +138,22 @@ def _write_filtered_model_toml(
   toml_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _is_audio_section(section: dict[str, Any]) -> bool:
+def _should_strip_section(
+    section: dict[str, Any],
+    *,
+    keep_audio: bool = False,
+    keep_vision: bool = False,
+    keep_drafter: bool = False,
+) -> bool:
   section_type = str(section.get("section_type", ""))
   model_type = str(section.get("model_type", "")).lower()
-  if section_type in ("TFLiteModel", "TFLiteWeights") and "audio" in model_type:
+  if section_type not in ("TFLiteModel", "TFLiteWeights"):
+    return False
+  if not keep_audio and "audio" in model_type:
+    return True
+  if not keep_vision and "vision" in model_type:
+    return True
+  if not keep_drafter and ("mtp" in model_type or "drafter" in model_type):
     return True
   return False
 
@@ -275,9 +287,11 @@ def repack_for_web(
     *,
     work_root: pathlib.Path | None = None,
     keep_audio: bool = False,
+    keep_vision: bool = False,
+    keep_drafter: bool = False,
     repair_int4_scales: bool = False,
 ) -> tuple[list[str], int]:
-  """Unpacks `input_path`, strips audio sections, and repacks for WebGPU."""
+  """Unpacks `input_path`, strips non-text sections, and repacks for WebGPU."""
   litertlm_builder = _import_litertlm_builder()
 
   if not input_path.is_file():
@@ -308,7 +322,12 @@ def repack_for_web(
     removed_descriptions: list[str] = []
 
     for section in raw_sections:
-      if not keep_audio and _is_audio_section(section):
+      if _should_strip_section(
+          section,
+          keep_audio=keep_audio,
+          keep_vision=keep_vision,
+          keep_drafter=keep_drafter,
+      ):
         sec_type = section.get("section_type", "unknown")
         mod_type = section.get("model_type", "unknown")
         data_rel = section.get("data_path", "")
@@ -326,10 +345,11 @@ def repack_for_web(
 
     if removed_descriptions:
       print(
-          "      Stripped audio sections: " + ", ".join(removed_descriptions)
+          "      Stripped unused modality/drafter sections: "
+          + ", ".join(removed_descriptions)
       )
     else:
-      print("      No audio sections found (keeping all existing sections).")
+      print("      No sections stripped (keeping all existing sections).")
 
     if repair_int4_scales:
       repaired_count = 0
@@ -340,13 +360,14 @@ def repack_for_web(
     _write_filtered_model_toml(toml_file, system_entries, kept_sections)
 
     print(
-        "[3/3] Packing web-ready `.litertlm` with externalized TFLiteWeights "
-        "(`weights_in_model_graph=False`)..."
+        "[3/3] Packing web-ready `.litertlm` with externalized & deduplicated "
+        "TFLiteWeights (`weights_in_model_graph=False, dedupe_shared_weights=True`)..."
     )
     litertlm_builder.pack(
         str(toml_file),
         str(tmp_output),
         weights_in_model_graph=False,
+        dedupe_shared_weights=True,
     )
 
     final_bytes = tmp_output.stat().st_size
@@ -364,7 +385,7 @@ def repack_for_web(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser = argparse.ArgumentParser(
       description=(
-          "Download MedGemma 2 E4B and build a <4.00 GiB web-ready "
+          "Download MedGemma 2 E4B and build a <4.00 GiB text-focused web-ready "
           ".litertlm bundle for the LiteRT-LM Biosafety Docs Web Demo."
       )
   )
@@ -417,7 +438,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument(
       "--keep-audio",
       action="store_true",
-      help="Keep audio sections (only externalize TFLite weights).",
+      help="Keep audio encoder/adapter sections.",
+  )
+  parser.add_argument(
+      "--keep-vision",
+      action="store_true",
+      help="Keep vision encoder/adapter sections (costs ~450-600 MB extra wasm32 RAM).",
+  )
+  parser.add_argument(
+      "--keep-drafter",
+      action="store_true",
+      help="Keep MTP speculative decoding drafter section.",
   )
   parser.add_argument(
       "--repair-int4-scales",
@@ -445,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Web-ready bundle already exists at `{output_path}` "
         f"({existing_bytes / 1e9:.2f} GB / {existing_bytes / (1024 ** 3):.2f} GiB). "
-        "Pass --force to rebuild."
+        "Pass --force to rebuild (e.g. to strip vision + drafter sections too)."
     )
     return 0
 
@@ -465,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
       output_path=output_path,
       work_root=args.work_dir.expanduser().resolve() if args.work_dir else None,
       keep_audio=args.keep_audio,
+      keep_vision=args.keep_vision,
+      keep_drafter=args.keep_drafter,
       repair_int4_scales=args.repair_int4_scales,
   )
 
