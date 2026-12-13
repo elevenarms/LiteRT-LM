@@ -65,7 +65,8 @@ export async function setupDefaultWebGpuDevice(options?: WebGpuDeviceOptions) {
  */
 export class LiteRtLm {
   readonly liteRtLmWasm: LiteRtLmWasm;
-  static DEFAULT_WASM_PATH = 'https://cdn.jsdelivr.net/npm/@litert-lm/core@0.12.1/wasm';
+  static DEFAULT_WASM_PATH =
+      'https://cdn.jsdelivr.net/npm/@litert-lm/core@0.21.0-nightly.20261209/wasm';
   private defaultWebGpuDeviceOptions: WebGpuDeviceOptions;
 
   constructor(wasmModule: WasmModule) {

@@ -126,28 +126,69 @@ export default defineConfig(({command, mode}) => ({
           
           // Serve any .litertlm model file in-place from the workspace (root or subdirs)
           if (url.endsWith('.litertlm')) {
-            const filePath = path.resolve(__dirname, url.slice(1));
-            if (fs.existsSync(filePath)) {
+            const filePath = path.resolve(__dirname, decodeURIComponent(url.slice(1)));
+            const relativeToRoot = path.relative(__dirname, filePath);
+            if (!relativeToRoot.startsWith('..') &&
+                !path.isAbsolute(relativeToRoot) &&
+                fs.existsSync(filePath)) {
               const stat = fs.statSync(filePath);
-              res.writeHead(200, {
+              const baseHeaders: Record<string, string|number> = {
                 'Content-Type': 'application/octet-stream',
-                'Content-Length': stat.size,
+                'Accept-Ranges': 'bytes',
                 'Cross-Origin-Resource-Policy': 'cross-origin',
+              };
+              if (req.method === 'HEAD') {
+                res.writeHead(200, {
+                  ...baseHeaders,
+                  'Content-Length': stat.size,
+                });
+                res.end();
+                return;
+              }
+              const range = req.headers.range;
+              if (range) {
+                const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+                if (match) {
+                  const start = match[1] ? Number(match[1]) : 0;
+                  const end = match[2] ?
+                      Math.min(Number(match[2]), stat.size - 1) :
+                      stat.size - 1;
+                  if (start >= 0 && start <= end && start < stat.size) {
+                    res.writeHead(206, {
+                      ...baseHeaders,
+                      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+                      'Content-Length': end - start + 1,
+                    });
+                    fs.createReadStream(filePath, {start, end}).pipe(res);
+                    return;
+                  }
+                }
+              }
+              res.writeHead(200, {
+                ...baseHeaders,
+                'Content-Length': stat.size,
               });
               fs.createReadStream(filePath).pipe(res);
               return;
-            } else {
-              console.warn(`[Vite Middleware] Model file not found at ${filePath}`);
             }
+            console.warn(`[Vite Middleware] Model file not found at ${filePath}`);
+            res.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end(`Model file not found: ${url}`);
+            return;
           }
 
           // Serve the WASM files from node_modules/@litert-lm/core/wasm/
           if (url.startsWith('/wasm/')) {
-            const filename = url.substring(6); // remove '/wasm/'
+            const filename = decodeURIComponent(url.substring(6)); // remove '/wasm/'
             const require = createRequire(import.meta.url);
             const coreDir = path.dirname(require.resolve('@litert-lm/core/package.json'));
-            const filePath = path.resolve(coreDir, 'wasm', filename);
-            if (fs.existsSync(filePath)) {
+            const wasmDir = path.resolve(coreDir, 'wasm');
+            const filePath = path.resolve(wasmDir, filename);
+            const relativeToWasm = path.relative(wasmDir, filePath);
+            if (!relativeToWasm.startsWith('..') &&
+                !path.isAbsolute(relativeToWasm) &&
+                fs.existsSync(filePath)) {
+              const stat = fs.statSync(filePath);
               let contentType = 'application/octet-stream';
               if (filename.endsWith('.js')) {
                 contentType = 'application/javascript';
@@ -156,11 +197,19 @@ export default defineConfig(({command, mode}) => ({
               }
               res.writeHead(200, {
                 'Content-Type': contentType,
+                'Content-Length': stat.size,
                 'Cross-Origin-Resource-Policy': 'cross-origin',
               });
+              if (req.method === 'HEAD') {
+                res.end();
+                return;
+              }
               fs.createReadStream(filePath).pipe(res);
               return;
             }
+            res.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end(`WASM asset not found: ${filename}`);
+            return;
           }
 
           next();

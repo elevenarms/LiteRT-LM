@@ -617,7 +617,7 @@ export declare interface Conversation extends Deletable {
       messageJson: string, blobs: Uint8Array[],
       callback:
           (chunk: string|null, isDone: boolean,
-           error: WasmError|null) => void,
+           error: WasmError|string|null) => void,
       visualTokenBudget: number): Promise<WasmResult<void>>;
   getHistory(): string;
   getTokenCount(): WasmResult<number>;

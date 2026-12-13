@@ -36,11 +36,13 @@ for (const file of files) {
         'rebuild_oss_local_staging.sh or download it with ' +
         'scripts/download-wasm.js when available.');
     if (file === 'model_cache_wasm.js') {
-      fs.writeFileSync(
-          path.join(distDir, file),
+      const stub =
           'export async function createModelCacheWasm() {\n' +
-              '  throw new Error("model_cache_wasm.js is not built in this environment.");\n' +
-              '}\n');
+          '  throw new Error("model_cache_wasm.js is not built in this environment.");\n' +
+          '}\n';
+      fs.mkdirSync(srcDir, {recursive: true});
+      fs.writeFileSync(srcPath, stub);
+      fs.writeFileSync(path.join(distDir, file), stub);
     }
     continue;
   }

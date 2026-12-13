@@ -67,7 +67,10 @@ export class LiteRtLmError extends Error {
  * original stack trace. Errors without a recognized `StatusCode` `code`
  * property fall back to `StatusCode.UNKNOWN`.
  */
-export function wrapWasmError(error: Error): LiteRtLmError {
+export function wrapWasmError(error: Error|string): LiteRtLmError {
+  if (typeof error === 'string') {
+    return new LiteRtLmError(error, StatusCode.UNKNOWN);
+  }
   if (error instanceof LiteRtLmError) {
     return error;
   }

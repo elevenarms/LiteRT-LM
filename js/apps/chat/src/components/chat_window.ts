@@ -22,11 +22,11 @@ import {SUPPORTED_IMAGE_MIME_TYPES} from '@litert-lm/core';
 import {html, LitElement, nothing, render, svg} from 'lit';
 import {customElement, property, query, state} from 'lit/decorators.js';
 
-import {BIOSAFETY_EXAMPLE_PROMPTS, BIOSAFETY_FULL_DISCLAIMER, BIOSAFETY_SHORT_DISCLAIMER, BMBL_SHORT_TITLE, MEDGEMMA_2_MODEL} from '../biosafety/biosafety_constants.js';
+import {BIOSAFETY_EXAMPLE_PROMPTS, BIOSAFETY_FULL_DISCLAIMER, BIOSAFETY_SHORT_DISCLAIMER, BMBL_SHORT_TITLE, MEDGEMMA_2_LOCAL_WEB_MODEL, MEDGEMMA_2_MODEL} from '../biosafety/biosafety_constants.js';
 import {LlmChatStateController} from '../state_controller.js';
 import {getDisabledMediaMessage, MediaKind, promptHasContent, PromptMedia, PromptPart, promptPartsToText} from '../stores/chat_session_store.js';
 import {getModelKey} from '../stores/model_loader_service.js';
-import {getMediaUiCopy, getModalityConfigs, type MediaUiCopy, selectCustomModel} from '../stores/settings_store.js';
+import {formatCachedBytes, getMediaUiCopy, getModalityConfigs, type MediaUiCopy, selectCustomModel} from '../stores/settings_store.js';
 import {sharedStyles} from '../styles/shared_styles.js';
 import {AudioRecorder, toSupportedAudio} from '../utils/audio.js';
 import type {LitertCameraCapture} from './camera_capture.js';
@@ -1134,8 +1134,24 @@ export class LitertChatWindow extends LitElement {
   private handleSelectMedGemmaPreset() {
     selectCustomModel(this.state.settings, {...MEDGEMMA_2_MODEL});
     this.setStatus(
-        'Selected MedGemma 2 E4B (requires HF auth / HAI-DEF terms, or upload a <4 GB web .litertlm bundle).');
+        'Selected MedGemma 2 E4B (run scripts/prepare_medgemma2_web.py for local <4 GiB WebGPU bundle, or upload .litertlm).');
     this.requestUpdate();
+
+    void window.fetch(MEDGEMMA_2_LOCAL_WEB_MODEL.path, {method: 'HEAD'})
+        .then((res) => {
+          const contentType = res.headers.get('content-type') ?? '';
+          if (!res.ok || contentType.includes('text/html')) return;
+          const len = Number(res.headers.get('content-length') || '0');
+          selectCustomModel(this.state.settings, {
+            ...MEDGEMMA_2_LOCAL_WEB_MODEL,
+            size: len > 0 ? formatCachedBytes(len) :
+                            MEDGEMMA_2_LOCAL_WEB_MODEL.size,
+          });
+          this.setStatus(
+              'Selected local MedGemma 2 E4B Web bundle (./models/medgemma-2-e4b-it-web.litertlm). Click Load Model to start.');
+          this.requestUpdate();
+        })
+        .catch(() => {});
   }
 
   private handleUnlockCustomQuestions() {
@@ -1377,7 +1393,7 @@ export class LitertChatWindow extends LitElement {
               <p>${BIOSAFETY_FULL_DISCLAIMER}</p>
               <div class="biosafety-preset-row">
                 <span class="biosafety-preset-note">
-                  <strong>MedGemma 2 E4B:</strong> Works immediately with public Gemma 4 E2B/E4B WebGPU models, or select MedGemma 2 E4B (requires HAI-DEF HF access or a local &lt;4.0 GiB web <code>.litertlm</code> bundle).
+                  <strong>MedGemma 2 E4B:</strong> Works immediately with public Gemma 4 E2B/E4B WebGPU models, or prepare a local &lt;4.0 GiB MedGemma 2 E4B bundle via <code>scripts/prepare_medgemma2_web.py</code>.
                 </span>
                 <div class="biosafety-preset-btns">
                   <button
@@ -1385,7 +1401,7 @@ export class LitertChatWindow extends LitElement {
                     type="button"
                     class="biosafety-ctrl-btn accent"
                     @click=${this.handleSelectMedGemmaPreset}
-                  >Select MedGemma 2 E4B (HF)</button>
+                  >Select MedGemma 2 E4B</button>
                   <button
                     id="btn-upload-medgemma2"
                     type="button"

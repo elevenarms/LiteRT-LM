@@ -206,7 +206,7 @@ export class Conversation implements ChatInterface {
               unwrapWasmResult(await this.conversation.sendMessageAsync(
                   json, blobs,
                   (chunk: string|null, isDone: boolean,
-                   error: WasmError|null) => {
+                   error: WasmError|string|null) => {
                     if (isStreamCancelled || hasErrored) return;
                     if (error) {
                       hasErrored = true;

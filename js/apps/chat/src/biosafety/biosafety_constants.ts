@@ -51,6 +51,18 @@ export const MEDGEMMA_2_MODEL = {
   size: '4.7 GB',
 } as const;
 
+/** Relative path served by Vite when `scripts/prepare_medgemma2_web.py` has been run. */
+export const MEDGEMMA_2_LOCAL_WEB_PATH =
+    './models/medgemma-2-e4b-it-web.litertlm';
+
+/** Local `<4.00 GiB` web-ready MedGemma 2 E4B bundle metadata. */
+export const MEDGEMMA_2_LOCAL_WEB_MODEL = {
+  name: 'MedGemma 2 E4B (Web)',
+  filename: 'medgemma-2-e4b-it-web.litertlm',
+  path: MEDGEMMA_2_LOCAL_WEB_PATH,
+  size: '3.4 GB',
+} as const;
+
 /** Public EmbeddingGemma-2 740M `.litertlm` model URL for WebGPU retrieval. */
 export const EMBEDDING_GEMMA_2_URL =
     'https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/main/embeddinggemma-2-740m.litertlm';

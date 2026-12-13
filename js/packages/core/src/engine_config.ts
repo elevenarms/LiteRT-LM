@@ -210,6 +210,7 @@ export function fillWasmEngineSettingsFromEngineConfig(
 
   if (engineSettings.benchmarkEnabled) {
     wasmEngineSettings.enableBenchmark();
+    benchmarkEnabledWasmSettings.add(wasmEngineSettings);
   }
 
   if (engineSettings.activationDataType !== undefined) {
@@ -329,6 +330,8 @@ export function fillWasmEngineSettingsFromEngineConfig(
   }
 }
 
+const benchmarkEnabledWasmSettings = new WeakSet<WasmEngineSettings>();
+
 /**
  * Converts a WasmEngineSettings to a ResolvedEngineConfig.
  *
@@ -341,7 +344,8 @@ export function fillWasmEngineSettingsFromEngineConfig(
  */
 export function wasmEngineSettingsToEngineConfig(
     wasmEngineSettings: WasmEngineSettings,
-    wasm = getGlobalLiteRtLm().liteRtLmWasm):
+    wasm = getGlobalLiteRtLm().liteRtLmWasm,
+    fallbackBenchmarkEnabled = false):
     Omit<ResolvedEngineConfig, 'model'> {
   const wasmExecutorSettings =
       wasmEngineSettings.getMutableMainExecutorSettings();
@@ -376,6 +380,9 @@ export function wasmEngineSettingsToEngineConfig(
 
   const visionSettings = wasmEngineSettings.getMutableVisionExecutorSettings();
   const audioSettings = wasmEngineSettings.getMutableAudioExecutorSettings();
+  const hasIsBenchmarkEnabled = typeof (
+      wasmEngineSettings as {isBenchmarkEnabled?: unknown}
+  ).isBenchmarkEnabled === 'function';
   return {
     backend,
     maxNumTokens: wasmExecutorSettings.getMaxNumTokens(),
@@ -391,7 +398,10 @@ export function wasmEngineSettingsToEngineConfig(
     backendConfig,
     advancedSettings: wasmExecutorSettings.getAdvancedSettings() ??
         wasm.createDefaultAdvancedSettings(),
-    benchmarkEnabled: wasmEngineSettings.isBenchmarkEnabled(),
+    benchmarkEnabled: hasIsBenchmarkEnabled ?
+        wasmEngineSettings.isBenchmarkEnabled() :
+        (fallbackBenchmarkEnabled ||
+         benchmarkEnabledWasmSettings.has(wasmEngineSettings)),
     speculativeDecodingConfig: wasmSpeculativeDecodingConfigToConfig(
         wasmEngineSettings.getSpeculativeDecodingConfig()),
   };

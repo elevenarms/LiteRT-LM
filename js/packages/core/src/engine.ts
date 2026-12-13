@@ -47,10 +47,11 @@ export class Engine {
       private readonly engine: WasmEngine,
       modelSource: EngineConfig['model'],
       private readonly deleteCallback: () => void,
+      fallbackBenchmarkEnabled = false,
   ) {
     const wasmEngineSettings = engine.getEngineSettings();
-    const settingsWithoutModel =
-        wasmEngineSettingsToEngineConfig(wasmEngineSettings, wasm);
+    const settingsWithoutModel = wasmEngineSettingsToEngineConfig(
+        wasmEngineSettings, wasm, fallbackBenchmarkEnabled);
     this.settings = {
       ...settingsWithoutModel,
       model: modelSource,
@@ -141,7 +142,8 @@ export class Engine {
         engine.delete();
       });
       return new Engine(
-          wasm, engine, engineSettings.model, () => cleanup.run());
+          wasm, engine, engineSettings.model, () => cleanup.run(),
+          Boolean(engineSettings.benchmarkEnabled));
     } catch (e) {
       cleanup.run();
       throw e;
